@@ -174,15 +174,137 @@ Streamable HTTP, stateless, at `/mcp`. OpenCode example:
 Tools: `docmost_health`, `list_spaces`, `get_space`, `list_pages`,
 `list_child_pages`, `get_page`, `search_pages`, `create_page`, `update_page`.
 
-## Docker
+## Docker Compose
 
-```bash
-docker build -t docmost-bridge:local .
-docker run --rm -p 127.0.0.1:8000:8000 --env-file .env docmost-bridge:local
+The published image is:
+
+```text
+ghcr.io/lucasmenendez/docmost-ce-bridge:0.1.0
 ```
 
-For production, use `compose.yml` and replace the image owner and network name.
-The image is `scratch`-based, runs as UID 65532, and needs no writable volumes.
+Available tags: `0.1.0`, `0.1`, `0`, `latest`. Pin an exact version in
+production. Supported platforms: `linux/amd64`, `linux/arm64`, `linux/arm/v7`,
+`linux/arm/v6`, `linux/386`, `linux/riscv64`, `linux/ppc64le` and
+`linux/s390x`. The GHCR package is public, so anonymous `docker pull` works.
+
+### Alongside an existing Docmost
+
+Docmost keeps running in its own Compose project. Attach the bridge to that
+project's network and point `DOCMOST_URL` at the Docmost service.
+
+Find the network:
+
+```bash
+docker network ls | grep -i docmost
+```
+
+`compose.yml`:
+
+```yaml
+services:
+  docmost-bridge:
+    image: ghcr.io/lucasmenendez/docmost-ce-bridge:0.1.0
+    restart: unless-stopped
+    env_file:
+      - ./bridge.env
+    environment:
+      DOCMOST_URL: http://docmost:3000
+      BRIDGE_LISTEN_ADDR: :8000
+      BRIDGE_PUBLIC_URL: https://bridge.example.com
+      BRIDGE_ALLOWED_HOSTS: bridge.example.com
+      BRIDGE_ALLOWED_ORIGINS: https://bridge.example.com
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - docmost
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  docmost:
+    external: true
+    name: docmost-network
+```
+
+`bridge.env` (never commit it):
+
+```dotenv
+DOCMOST_EMAIL=automation@example.com
+DOCMOST_PASSWORD=change-me
+BRIDGE_TOKEN=change-me
+# Prefer files in production:
+# DOCMOST_PASSWORD_FILE=/run/secrets/docmost_password
+# BRIDGE_TOKEN_FILE=/run/secrets/bridge_token
+```
+
+Start and check:
+
+```bash
+docker compose pull
+docker compose up -d
+docker compose logs -f docmost-bridge
+curl -fsS http://127.0.0.1:8000/health/live
+curl -fsS http://127.0.0.1:8000/health/ready
+```
+
+### Behind a reverse proxy
+
+If Traefik or Caddy shares the Compose network, remove `ports` and let the
+proxy reach `docmost-bridge:8000`. Keep the external host consistent:
+
+```dotenv
+BRIDGE_PUBLIC_URL=https://bridge.example.com
+BRIDGE_ALLOWED_HOSTS=bridge.example.com
+BRIDGE_ALLOWED_ORIGINS=https://bridge.example.com
+```
+
+TLS terminates at the proxy. The upstream Docmost connection can stay on the
+internal network over plain HTTP.
+
+### Docker secrets
+
+The image runs as UID 65532 and needs read access to the mounted secret files:
+
+```yaml
+services:
+  docmost-bridge:
+    image: ghcr.io/lucasmenendez/docmost-ce-bridge:0.1.0
+    environment:
+      DOCMOST_URL: http://docmost:3000
+      DOCMOST_EMAIL: automation@example.com
+      DOCMOST_PASSWORD_FILE: /run/secrets/docmost_password
+      BRIDGE_TOKEN_FILE: /run/secrets/bridge_token
+    secrets:
+      - docmost_password
+      - bridge_token
+
+secrets:
+  docmost_password:
+    file: ./secrets/docmost_password
+  bridge_token:
+    file: ./secrets/bridge_token
+```
+
+### Upgrade
+
+```bash
+docker compose pull docmost-bridge
+docker compose up -d docmost-bridge
+```
+
+The image is `scratch`-based, contains no shell and needs no writable volumes.
+Its built-in healthcheck runs `docmost-bridge healthcheck`, which probes
+`/health/live`.
+
+Clients use:
+
+```text
+REST  https://bridge.example.com/bridge/v1
+MCP   https://bridge.example.com/mcp
+```
 
 ## Security notes
 
