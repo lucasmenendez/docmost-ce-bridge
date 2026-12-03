@@ -1,0 +1,31 @@
+services:
+  docmost-bridge:
+    image: ghcr.io/OWNER/docmost-bridge:0.1.0
+    restart: unless-stopped
+    environment:
+      DOCMOST_URL: http://docmost:3000
+      DOCMOST_PUBLIC_URL: https://docs.example.com
+      DOCMOST_EMAIL: ${DOCMOST_EMAIL}
+      DOCMOST_PASSWORD: ${DOCMOST_PASSWORD}
+      BRIDGE_TOKEN: ${BRIDGE_TOKEN}
+      BRIDGE_PUBLIC_URL: https://bridge.example.com
+      BRIDGE_ENABLE_REST: "true"
+      BRIDGE_ENABLE_MCP: "true"
+      BRIDGE_READ_ONLY: "false"
+      BRIDGE_ENABLE_DESTRUCTIVE: "false"
+      BRIDGE_LOG_LEVEL: info
+      BRIDGE_LOG_FORMAT: json
+    ports:
+      - "127.0.0.1:8000:8000"
+    networks:
+      - docmost
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  docmost:
+    external: true
+    name: docmost-network

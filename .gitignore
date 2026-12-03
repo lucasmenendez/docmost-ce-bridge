@@ -1,0 +1,17 @@
+.plans/
+
+# Go build artifacts
+/bin/
+/coverage.out
+/dist/
+
+# Local environment and secrets
+.env
+.env.*
+*.env
+!.env.example
+!.env.template
+
+# Editor and OS noise
+.DS_Store
+*.swp

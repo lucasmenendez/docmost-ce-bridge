@@ -1,0 +1,253 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/lucasmenendez/docmost-ce-bridge/internal/bridge"
+)
+
+type healthOutput struct {
+	Status string `json:"status"`
+}
+
+type listSpacesInput struct {
+	Limit  int `json:"limit,omitempty" jsonschema:"Maximum number of spaces to return (1-100)."`
+	Offset int `json:"offset,omitempty" jsonschema:"Pagination offset."`
+}
+
+type getSpaceInput struct {
+	SpaceID string `json:"space_id" jsonschema:"Unique identifier (UUID) of the Docmost space."`
+}
+
+type listPagesInput struct {
+	SpaceID string `json:"space_id,omitempty" jsonschema:"Space UUID. Required unless the token allows exactly one space."`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum number of pages to return (1-100)."`
+	Offset  int    `json:"offset,omitempty" jsonschema:"Pagination offset."`
+}
+
+type listChildPagesInput struct {
+	PageID  string `json:"page_id" jsonschema:"Parent page UUID."`
+	SpaceID string `json:"space_id,omitempty" jsonschema:"Optional space UUID used to verify the parent."`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum number of pages to return (1-100)."`
+	Offset  int    `json:"offset,omitempty" jsonschema:"Pagination offset."`
+}
+
+type getPageInput struct {
+	PageID string `json:"page_id" jsonschema:"Unique identifier (UUID) of the Docmost page."`
+	Format string `json:"output_format,omitempty" jsonschema:"markdown, html or json; defaults to markdown."`
+}
+
+type searchPagesInput struct {
+	Query   string `json:"query" jsonschema:"Search query, at most 1024 characters."`
+	SpaceID string `json:"space_id,omitempty" jsonschema:"Optional space UUID to restrict the search."`
+	Limit   int    `json:"limit,omitempty" jsonschema:"Maximum number of results (1-100)."`
+	Offset  int    `json:"offset,omitempty" jsonschema:"Pagination offset."`
+}
+
+type createPageInput struct {
+	SpaceID      string `json:"space_id,omitempty" jsonschema:"Target space UUID. Required unless parent_page_id is provided."`
+	ParentPageID string `json:"parent_page_id,omitempty" jsonschema:"Optional parent page UUID."`
+	Title        string `json:"title" jsonschema:"Page title, at most 255 characters."`
+	Content      string `json:"content,omitempty" jsonschema:"Markdown content to create."`
+	Format       string `json:"format,omitempty" jsonschema:"Only markdown is supported."`
+}
+
+type updatePageInput struct {
+	PageID    string  `json:"page_id" jsonschema:"Page UUID."`
+	Title     *string `json:"title,omitempty" jsonschema:"New title. Omit to keep the current title."`
+	Content   *string `json:"content,omitempty" jsonschema:"Markdown content to apply. Omit to keep the current content."`
+	Operation string  `json:"operation,omitempty" jsonschema:"append, prepend or replace; defaults to append."`
+}
+
+type pageOutput struct {
+	bridge.Page
+	Format  string `json:"format"`
+	Content any    `json:"content"`
+}
+
+func registerTools(server *mcp.Server, svc *bridge.Service) {
+	readOnly := true
+	notDestructive := false
+	destructive := true
+	closedWorld := false
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "docmost_health",
+		Title:       "Check Docmost connectivity",
+		Description: "Verify that the bridge can authenticate and reach the configured Docmost instance.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, healthOutput, error) {
+		if err := svc.Health(ctx); err != nil {
+			return nil, healthOutput{}, toolError(err)
+		}
+		return nil, healthOutput{Status: "ready"}, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "list_spaces",
+		Title:       "List Docmost spaces",
+		Description: "List the Docmost spaces the current token can access.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listSpacesInput) (*mcp.CallToolResult, bridge.ListResult[bridge.Space], error) {
+		out, err := svc.ListSpaces(ctx, bridge.ListSpacesInput{Limit: in.Limit, Offset: in.Offset})
+		if err != nil {
+			return nil, bridge.ListResult[bridge.Space]{}, toolError(err)
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_space",
+		Title:       "Get a Docmost space",
+		Description: "Retrieve a single Docmost space by its identifier.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getSpaceInput) (*mcp.CallToolResult, bridge.Space, error) {
+		out, err := svc.GetSpace(ctx, bridge.GetSpaceInput{SpaceID: in.SpaceID})
+		if err != nil {
+			return nil, bridge.Space{}, toolError(err)
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "list_pages",
+		Title:       "List root pages",
+		Description: "List the root pages of a Docmost space.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listPagesInput) (*mcp.CallToolResult, bridge.ListResult[bridge.Page], error) {
+		out, err := svc.ListPages(ctx, bridge.ListPagesInput{
+			SpaceID: in.SpaceID,
+			Limit:   in.Limit,
+			Offset:  in.Offset,
+		})
+		if err != nil {
+			return nil, bridge.ListResult[bridge.Page]{}, toolError(err)
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "list_child_pages",
+		Title:       "List child pages",
+		Description: "List the direct children of a Docmost page.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in listChildPagesInput) (*mcp.CallToolResult, bridge.ListResult[bridge.Page], error) {
+		out, err := svc.ListPages(ctx, bridge.ListPagesInput{
+			SpaceID:      in.SpaceID,
+			ParentPageID: in.PageID,
+			Limit:        in.Limit,
+			Offset:       in.Offset,
+		})
+		if err != nil {
+			return nil, bridge.ListResult[bridge.Page]{}, toolError(err)
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "get_page",
+		Title:       "Read a Docmost page",
+		Description: "Retrieve a page and its content in markdown, html or json. Markdown is preferred for reading documentation.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in getPageInput) (*mcp.CallToolResult, pageOutput, error) {
+		out, err := svc.GetPage(ctx, bridge.GetPageInput{
+			PageID: in.PageID,
+			Format: bridge.ContentFormat(in.Format),
+		})
+		if err != nil {
+			return nil, pageOutput{}, toolError(err)
+		}
+		converted, err := toPageOutput(out)
+		if err != nil {
+			return nil, pageOutput{}, err
+		}
+		return nil, converted, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "search_pages",
+		Title:       "Search Docmost pages",
+		Description: "Search the workspace through Docmost. Results are restricted to the spaces the token can access.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in searchPagesInput) (*mcp.CallToolResult, bridge.ListResult[bridge.SearchResult], error) {
+		out, err := svc.Search(ctx, bridge.SearchInput{
+			Query:   in.Query,
+			SpaceID: in.SpaceID,
+			Limit:   in.Limit,
+			Offset:  in.Offset,
+		})
+		if err != nil {
+			return nil, bridge.ListResult[bridge.SearchResult]{}, toolError(err)
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:        "create_page",
+		Title:       "Create a Docmost page",
+		Description: "Create a new page with Markdown content. Provide space_id, or parent_page_id to inherit its space.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &notDestructive, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in createPageInput) (*mcp.CallToolResult, bridge.Page, error) {
+		out, err := svc.CreatePage(ctx, bridge.CreatePageInput{
+			SpaceID:      in.SpaceID,
+			ParentPageID: in.ParentPageID,
+			Title:        in.Title,
+			Content:      in.Content,
+			Format:       bridge.ContentFormat(in.Format),
+		})
+		if err != nil {
+			return nil, bridge.Page{}, toolError(err)
+		}
+		return nil, out, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  "update_page",
+		Title: "Update a Docmost page",
+		Description: `Update the title or Markdown content of an existing Docmost page.
+Use append to add content without replacing the existing document,
+prepend to add content at the beginning, or replace to overwrite the body.
+Read the page before making substantial changes. Use the page ID, not its title.
+Append and prepend are not idempotent. Do not retry an uncertain write
+without checking the page first.`,
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: false, DestructiveHint: &destructive, OpenWorldHint: &closedWorld},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in updatePageInput) (*mcp.CallToolResult, bridge.Page, error) {
+		out, err := svc.UpdatePage(ctx, bridge.UpdatePageInput{
+			PageID:    in.PageID,
+			Title:     in.Title,
+			Content:   in.Content,
+			Operation: bridge.ContentOperation(in.Operation),
+		})
+		if err != nil {
+			return nil, bridge.Page{}, toolError(err)
+		}
+		return nil, out, nil
+	})
+}
+
+func toPageOutput(p bridge.PageContent) (pageOutput, error) {
+	var content any
+	if len(p.Content) > 0 {
+		if err := json.Unmarshal(p.Content, &content); err != nil {
+			return pageOutput{}, fmt.Errorf("internal_error: could not encode page content")
+		}
+	}
+	return pageOutput{
+		Page:    p.Page,
+		Format:  string(p.Format),
+		Content: content,
+	}, nil
+}
+
+func toolError(err error) error {
+	var be *bridge.Error
+	if errors.As(err, &be) {
+		return fmt.Errorf("%s: %s", be.Code, be.Message)
+	}
+	return errors.New("internal_error: An internal error occurred.")
+}

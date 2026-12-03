@@ -1,0 +1,211 @@
+package server
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/lucasmenendez/docmost-ce-bridge/internal/bridge"
+	"github.com/lucasmenendez/docmost-ce-bridge/internal/docmost"
+	"github.com/lucasmenendez/docmost-ce-bridge/internal/server/middleware"
+	"github.com/lucasmenendez/docmost-ce-bridge/internal/server/rest"
+	"github.com/lucasmenendez/docmost-ce-bridge/internal/version"
+)
+
+const (
+	testSpace = "11111111-1111-1111-1111-111111111111"
+	testPage  = "33333333-3333-3333-3333-333333333333"
+	testToken = "test-token"
+)
+
+type fakeClient struct {
+	spaces docmost.SpaceList
+	page   docmost.PageContent
+	err    error
+}
+
+func (f *fakeClient) Health(context.Context) error { return f.err }
+func (f *fakeClient) ListSpaces(context.Context, docmost.ListSpacesParams) (docmost.SpaceList, error) {
+	return f.spaces, f.err
+}
+func (f *fakeClient) GetSpace(context.Context, string) (docmost.Space, error) {
+	return docmost.Space{ID: testSpace, Name: "Engineering"}, f.err
+}
+func (f *fakeClient) ListPages(context.Context, docmost.ListPagesParams) (docmost.PageList, error) {
+	return docmost.PageList{}, f.err
+}
+func (f *fakeClient) GetPage(context.Context, docmost.GetPageParams) (docmost.PageContent, error) {
+	return f.page, f.err
+}
+func (f *fakeClient) SearchPages(context.Context, docmost.SearchParams) (docmost.SearchResults, error) {
+	return docmost.SearchResults{}, f.err
+}
+func (f *fakeClient) CreatePage(context.Context, docmost.CreatePageParams) (docmost.Page, error) {
+	return docmost.Page{ID: testPage, SpaceID: testSpace, Title: "New"}, f.err
+}
+func (f *fakeClient) UpdatePage(context.Context, docmost.UpdatePageParams) (docmost.Page, error) {
+	return docmost.Page{ID: testPage, SpaceID: testSpace, Title: "Updated"}, f.err
+}
+
+func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
+	t.Helper()
+	fake := &fakeClient{
+		spaces: docmost.SpaceList{Items: []docmost.Space{{ID: testSpace, Name: "Engineering"}}},
+		page: docmost.PageContent{
+			Page:    docmost.Page{ID: testPage, SpaceID: testSpace, Title: "Doc"},
+			Content: []byte(`"# Doc"`),
+		},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := bridge.New(fake, bridge.Options{}, logger)
+	restHandler := rest.NewHandler(svc, rest.Options{
+		MaxBodySize: 1 << 20,
+		Version:     version.Get(),
+		Features:    rest.Features{REST: true},
+	})
+	sum := bridge.HashToken(testToken)
+	auth := middleware.NewAuthenticator([]bridge.Credential{{
+		ID:          "test",
+		TokenSHA256: sum,
+		Scopes:      []bridge.Scope{bridge.ScopeRead, bridge.ScopePagesWrite},
+		AllSpaces:   true,
+	}})
+	srv := New(Options{
+		AllowedHosts:  []string{"127.0.0.1"},
+		RateLimit:     120,
+		RateBurst:     20,
+		MaxConcurrent: 4,
+		EnableREST:    true,
+		Auth:          auth.Middleware,
+		ReadyCheck:    fake.Health,
+	}, logger, restHandler, nil)
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts, fake
+}
+
+func request(t *testing.T, ts *httptest.Server, method, path, body string, token string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(method, ts.URL+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { resp.Body.Close() })
+	return resp
+}
+
+func TestHealthLiveIsPublic(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/health/live", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestReadyUsesUpstreamCheck(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/health/ready", "", "")
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+}
+
+func TestAPIRequiresToken(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/spaces", "", "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestListSpaces(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/spaces", "", testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), testSpace) {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestHostIsValidated(t *testing.T) {
+	ts, _ := newTestServer(t)
+	req, err := http.NewRequest(http.MethodGet, ts.URL+"/bridge/v1/spaces", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = "evil.example"
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestUnknownJSONFieldRejected(t *testing.T) {
+	ts, _ := newTestServer(t)
+	body := `{"space_id":"` + testSpace + `","title":"T","unexpected":true}`
+	resp := request(t, ts, http.MethodPost, "/bridge/v1/pages", body, testToken)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", resp.StatusCode)
+	}
+}
+
+func TestInvalidUUIDRejected(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/not-a-uuid", "", testToken)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", resp.StatusCode)
+	}
+}
+
+func TestCreatePage(t *testing.T) {
+	ts, _ := newTestServer(t)
+	body := `{"space_id":"` + testSpace + `","title":"New","content":"# New"}`
+	resp := request(t, ts, http.MethodPost, "/bridge/v1/pages", body, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+}
+
+func TestOpenAPIServed(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/openapi.yaml", "", testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "yaml") {
+		t.Fatalf("content-type = %q", ct)
+	}
+}
+
+func TestUnknownEndpointIsJSON(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/nope", "", "")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/json") {
+		t.Fatalf("content-type = %q", ct)
+	}
+}

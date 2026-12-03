@@ -1,0 +1,439 @@
+openapi: 3.1.0
+info:
+  title: Docmost Community Bridge API
+  version: 0.1.0
+  description: |
+    Versioned REST access to a self-hosted Docmost Community workspace.
+    All operations are scoped by the bearer token policy.
+servers:
+  - url: /
+security:
+  - bearerAuth: []
+paths:
+  /health/live:
+    get:
+      summary: Local liveness
+      security: []
+      responses:
+        "200":
+          description: Process is alive
+  /health/ready:
+    get:
+      summary: Upstream readiness
+      security: []
+      responses:
+        "200":
+          description: Ready
+        "503":
+          description: Not ready
+  /bridge/v1/info:
+    get:
+      summary: Build information and capabilities
+      responses:
+        "200":
+          description: Build information
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/InfoEnvelope"
+  /bridge/v1/spaces:
+    get:
+      summary: List accessible spaces
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Spaces
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceListEnvelope"
+  /bridge/v1/spaces/{space_id}:
+    get:
+      summary: Get a space
+      parameters:
+        - $ref: "#/components/parameters/SpaceID"
+      responses:
+        "200":
+          description: Space
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceEnvelope"
+        "404":
+          $ref: "#/components/responses/Error"
+  /bridge/v1/pages:
+    get:
+      summary: List root pages of a space
+      parameters:
+        - $ref: "#/components/parameters/SpaceIDQuery"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Pages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageListEnvelope"
+    post:
+      summary: Create a Markdown page
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatePageRequest"
+      responses:
+        "201":
+          description: Created page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageEnvelope"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /bridge/v1/pages/{page_id}:
+    get:
+      summary: Read a page
+      parameters:
+        - $ref: "#/components/parameters/PageID"
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [markdown, html, json]
+            default: markdown
+      responses:
+        "200":
+          description: Page and content
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageContentEnvelope"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      summary: Update title or content
+      parameters:
+        - $ref: "#/components/parameters/PageID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdatePageRequest"
+      responses:
+        "200":
+          description: Updated page
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageEnvelope"
+        "403":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+  /bridge/v1/pages/{page_id}/children:
+    get:
+      summary: List direct children of a page
+      parameters:
+        - $ref: "#/components/parameters/PageID"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Child pages
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PageListEnvelope"
+  /bridge/v1/search:
+    get:
+      summary: Search pages
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 1024
+        - $ref: "#/components/parameters/SpaceIDQuery"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+      responses:
+        "200":
+          description: Search results
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchListEnvelope"
+  /bridge/v1/openapi.yaml:
+    get:
+      summary: This document
+      responses:
+        "200":
+          description: OpenAPI document
+          content:
+            application/yaml:
+              schema:
+                type: string
+  /mcp:
+    post:
+      summary: MCP Streamable HTTP endpoint
+      description: JSON-RPC messages handled by the official MCP SDK.
+      responses:
+        "200":
+          description: MCP response
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  parameters:
+    SpaceID:
+      name: space_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PageID:
+      name: page_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SpaceIDQuery:
+      name: space_id
+      in: query
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+    Offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    Space:
+      type: object
+      required: [id, name, slug]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+        role:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    Page:
+      type: object
+      required: [id, space_id, title]
+      properties:
+        id:
+          type: string
+          format: uuid
+        space_id:
+          type: string
+          format: uuid
+        parent_page_id:
+          type: [string, "null"]
+          format: uuid
+        slug_id:
+          type: string
+        title:
+          type: string
+        has_children:
+          type: boolean
+        can_edit:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    PageContent:
+      allOf:
+        - $ref: "#/components/schemas/Page"
+        - type: object
+          required: [format, content]
+          properties:
+            format:
+              type: string
+              enum: [markdown, html, json]
+            content: {}
+    SearchResult:
+      type: object
+      required: [page_id, space_id, title]
+      properties:
+        page_id:
+          type: string
+          format: uuid
+        space_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+        excerpt:
+          type: string
+        score:
+          type: number
+    CreatePageRequest:
+      type: object
+      additionalProperties: false
+      required: [title]
+      properties:
+        space_id:
+          type: string
+          format: uuid
+        parent_page_id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          maxLength: 255
+        content:
+          type: string
+        format:
+          type: string
+          enum: [markdown]
+    UpdatePageRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          maxLength: 255
+        content:
+          type: string
+        operation:
+          type: string
+          enum: [append, prepend, replace]
+          default: append
+    InfoEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          type: object
+          properties:
+            name:
+              type: string
+            version:
+              type: string
+            commit:
+              type: string
+            features:
+              type: object
+    SpaceEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/Space"
+    SpaceListEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/Space"
+            has_more:
+              type: boolean
+    PageEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/Page"
+    PageContentEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/PageContent"
+    PageListEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/Page"
+            has_more:
+              type: boolean
+    SearchListEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          type: object
+          properties:
+            items:
+              type: array
+              items:
+                $ref: "#/components/schemas/SearchResult"
+            has_more:
+              type: boolean
+    ErrorResponse:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+        request_id:
+          type: string
