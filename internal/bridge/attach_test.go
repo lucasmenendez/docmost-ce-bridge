@@ -284,6 +284,20 @@ func TestAttachFileReturnsMetadataAndMarkdown(t *testing.T) {
 			t.Fatalf("upload calls = %d, want 0", f.uploadCalls)
 		}
 	})
+
+	t.Run("image embed requires an image extension", func(t *testing.T) {
+		f := attachFake("image")
+		svc := New(f, Options{}, nil)
+		in := attachInput("image")
+		in.MIMEType = "image/png"
+		in.As = EmbedImage
+		if _, err := svc.AttachFile(ctxWith(writePrincipal()), in); !errors.Is(err, ErrValidation) {
+			t.Fatalf("err = %v, want ErrValidation", err)
+		}
+		if f.uploadCalls != 0 {
+			t.Fatalf("upload calls = %d, want 0", f.uploadCalls)
+		}
+	})
 }
 
 func TestAttachFileUpstreamErrors(t *testing.T) {

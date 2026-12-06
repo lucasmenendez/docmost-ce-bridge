@@ -66,7 +66,7 @@ func (s *Service) AttachFile(ctx context.Context, in AttachFileInput) (Attachmen
 	if err != nil {
 		return AttachmentUpload{}, err
 	}
-	if as == EmbedImage && !strings.HasPrefix(mediaBase(mimeType), "image/") {
+	if as == EmbedImage && !strings.HasPrefix(mediaBase(extensionUploadMIME(fileName)), "image/") {
 		return AttachmentUpload{}, validationError("as=image requires an image file")
 	}
 
@@ -148,10 +148,7 @@ func effectiveUploadMIME(fileName, declared string) (string, error) {
 	if _, denied := deniedUploadExtensions[ext]; denied {
 		return "", ErrUnsupportedMediaType
 	}
-	effective := ""
-	if ext != "" {
-		effective = normalizeContentType(mime.TypeByExtension(ext))
-	}
+	effective := extensionUploadMIME(fileName)
 	if effective == "" {
 		effective = normalizeContentType(declared)
 	}
@@ -162,6 +159,17 @@ func effectiveUploadMIME(fileName, declared string) (string, error) {
 		return "", ErrUnsupportedMediaType
 	}
 	return effective, nil
+}
+
+// extensionUploadMIME returns the MIME type implied by the file name extension,
+// or "" when the name has none. Docmost stores the media type from the
+// extension, so image embeds must not rely on a declared type alone.
+func extensionUploadMIME(fileName string) string {
+	ext := strings.ToLower(path.Ext(fileName))
+	if ext == "" {
+		return ""
+	}
+	return normalizeContentType(mime.TypeByExtension(ext))
 }
 
 func validateAttachmentEmbed(as AttachmentEmbed) (AttachmentEmbed, error) {
