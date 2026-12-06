@@ -229,7 +229,7 @@ func TestLoginWithoutCookieFails(t *testing.T) {
 	}
 }
 
-func TestContextCancellation(t *testing.T) {
+func TestReadCancellationRemainsTimeout(t *testing.T) {
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == loginPath {
