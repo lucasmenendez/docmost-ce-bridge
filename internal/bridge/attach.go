@@ -93,10 +93,20 @@ func (s *Service) AttachFile(ctx context.Context, in AttachFileInput) (Attachmen
 		return AttachmentUpload{}, ErrUpstream
 	}
 
+	// Prefer the media type Docmost stored; fall back to the extension-derived
+	// type when the upstream response omits or carries an unparseable one.
+	storedMIME := ""
+	if att.MIMEType != nil {
+		storedMIME = normalizeContentType(*att.MIMEType)
+	}
+	if storedMIME == "" {
+		storedMIME = mimeType
+	}
+
 	filePath := attachmentPath(att.ID, att.FileName)
 	sum := sha256.Sum256(in.Data)
 	return AttachmentUpload{
-		Attachment: normalizeAttachmentWith(att, att.FileName, mimeType),
+		Attachment: normalizeAttachmentWith(att, att.FileName, storedMIME),
 		URL:        filePath,
 		Path:       filePath,
 		Markdown:   attachmentMarkdown(att.FileName, filePath, as),

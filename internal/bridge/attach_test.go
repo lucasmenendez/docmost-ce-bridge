@@ -205,6 +205,45 @@ func TestAttachFileMIMEByExtension(t *testing.T) {
 	})
 }
 
+func TestAttachFileReportsStoredMediaType(t *testing.T) {
+	t.Run("upstream media type", func(t *testing.T) {
+		f := attachFake("notes.log")
+		f.uploaded.MIMEType = stringPtr("text/plain")
+		svc := New(f, Options{}, nil)
+		up, err := svc.AttachFile(ctxWith(writePrincipal()), attachInput("notes.log"))
+		if err != nil {
+			t.Fatalf("AttachFile: %v", err)
+		}
+		if up.Attachment.MIMEType != "text/plain" {
+			t.Fatalf("mime type = %q, want text/plain", up.Attachment.MIMEType)
+		}
+		if up.Attachment.Kind != AttachmentKindFile {
+			t.Fatalf("kind = %q, want file", up.Attachment.Kind)
+		}
+	})
+
+	t.Run("falls back to extension", func(t *testing.T) {
+		f := attachFake("notes.log")
+		svc := New(f, Options{}, nil)
+		up, err := svc.AttachFile(ctxWith(writePrincipal()), attachInput("notes.log"))
+		if err != nil {
+			t.Fatalf("AttachFile: %v", err)
+		}
+		// The extension table is host dependent; on a table without .log the
+		// fallback is application/octet-stream.
+		want := extensionUploadMIME("notes.log")
+		if want == "" {
+			want = "application/octet-stream"
+		}
+		if up.Attachment.MIMEType != want {
+			t.Fatalf("mime type = %q, want extension-derived %q", up.Attachment.MIMEType, want)
+		}
+		if up.Attachment.Kind != AttachmentKindFile {
+			t.Fatalf("kind = %q, want file", up.Attachment.Kind)
+		}
+	})
+}
+
 func TestAttachFileReturnsMetadataAndMarkdown(t *testing.T) {
 	data := []byte("hello world")
 	f := attachFake("my file #1.png")
