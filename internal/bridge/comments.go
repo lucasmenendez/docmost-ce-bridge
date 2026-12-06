@@ -100,6 +100,71 @@ func (s *Service) ListPageComments(ctx context.Context, in ListPageCommentsInput
 	return ListResult[Comment]{Items: items, HasMore: &hasMore, NextCursor: list.NextCursor}, nil
 }
 
+// ReplyToCommentInput identifies the root comment and the reply body.
+type ReplyToCommentInput struct {
+	CommentID string
+	Text      string
+}
+
+// ReplyToComment replies to a root comment after checking the real page space,
+// the principal allowlist and the parent's root status. Failures never create.
+func (s *Service) ReplyToComment(ctx context.Context, in ReplyToCommentInput) (Comment, error) {
+	p, err := s.authorizeWrite(ctx)
+	if err != nil {
+		return Comment{}, err
+	}
+	if err := validateID("comment_id", in.CommentID); err != nil {
+		return Comment{}, err
+	}
+	text, err := s.validateCommentText(in.Text)
+	if err != nil {
+		return Comment{}, err
+	}
+
+	parent, err := s.client.GetComment(ctx, in.CommentID)
+	if err != nil {
+		return Comment{}, mapDocmost(err, ErrCommentNotFound)
+	}
+	if parent.ParentCommentID != nil {
+		return Comment{}, validationError("comment is a reply; reply to the thread root")
+	}
+	if err := validateID("page_id", parent.PageID); err != nil {
+		return Comment{}, ErrCommentNotFound
+	}
+
+	page, err := s.client.GetPage(ctx, docmost.GetPageParams{PageID: parent.PageID, Format: string(FormatMarkdown)})
+	if err != nil {
+		return Comment{}, mapDocmost(err, ErrPageNotFound)
+	}
+	if !p.CanAccessSpace(page.SpaceID) {
+		return Comment{}, ErrCommentNotFound
+	}
+	if parent.SpaceID != "" && parent.SpaceID != page.SpaceID {
+		return Comment{}, ErrCommentNotFound
+	}
+
+	content, err := commentContent(text)
+	if err != nil {
+		return Comment{}, err
+	}
+	created, err := s.client.CreateComment(ctx, docmost.CreateCommentParams{
+		PageID:          page.ID,
+		ParentCommentID: parent.ID,
+		Content:         content,
+		Type:            "page",
+	})
+	if err != nil {
+		return Comment{}, mapDocmost(err, ErrCommentNotFound)
+	}
+	if created.PageID != "" && created.PageID != page.ID {
+		return Comment{}, ErrUpstream
+	}
+	if created.ParentCommentID == nil || *created.ParentCommentID != parent.ID {
+		return Comment{}, ErrUpstream
+	}
+	return normalizeComment(created, false), nil
+}
+
 func normalizeComment(c docmost.Comment, includeContent bool) Comment {
 	out := Comment{
 		ID:              c.ID,

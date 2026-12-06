@@ -22,6 +22,8 @@ type DocmostClient interface {
 	GetAttachmentInfo(ctx context.Context, attachmentID string) (docmost.Attachment, error)
 	DownloadAttachment(ctx context.Context, params docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error)
 	ListPageComments(ctx context.Context, params docmost.ListPageCommentsParams) (docmost.CommentList, error)
+	GetComment(ctx context.Context, commentID string) (docmost.Comment, error)
+	CreateComment(ctx context.Context, params docmost.CreateCommentParams) (docmost.Comment, error)
 }
 
 const defaultMaxAttachmentBytes int64 = 16 << 20
@@ -36,6 +38,7 @@ type Limits struct {
 	MaxTitleLength   int
 	MaxContentLength int
 	MaxOffset        int
+	MaxCommentLength int
 }
 
 // DefaultLimits returns the documented initial limits.
@@ -49,6 +52,7 @@ func DefaultLimits() Limits {
 		MaxTitleLength:   255,
 		MaxContentLength: 1 << 20,
 		MaxOffset:        100000,
+		MaxCommentLength: 10000,
 	}
 }
 

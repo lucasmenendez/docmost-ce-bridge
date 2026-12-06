@@ -13,6 +13,21 @@ import (
 
 type docmostComment = docmost.Comment
 
+const (
+	commentA = "55555555-5555-5555-5555-555555555555"
+	commentB = "66666666-6666-6666-6666-666666666666"
+)
+
+func rootComment(pageID, spaceID string) docmost.Comment {
+	return docmost.Comment{
+		ID:      commentA,
+		PageID:  pageID,
+		SpaceID: spaceID,
+		Creator: &docmost.CommentAuthor{ID: "u1", Name: "Ada"},
+		Content: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Parent"}]}]}`),
+	}
+}
+
 func docmostPageContent(pageID, spaceID string) docmost.PageContent {
 	return docmost.PageContent{Page: docmost.Page{ID: pageID, SpaceID: spaceID}}
 }
@@ -288,6 +303,229 @@ func TestListPageCommentsUpstreamErrors(t *testing.T) {
 			}
 			svc := New(fake, Options{}, nil)
 			_, err := svc.ListPageComments(ctxWith(readPrincipal()), ListPageCommentsInput{PageID: pageA})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestReplyToCommentRequiresWrite(t *testing.T) {
+	fake := &fakeClient{comment: rootComment(pageA, spaceA), page: docmostPageContent(pageA, spaceA)}
+	in := ReplyToCommentInput{CommentID: commentA, Text: "Thanks"}
+
+	if _, err := New(fake, Options{}, nil).ReplyToComment(ctxWith(readPrincipal()), in); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("read token err = %v, want ErrForbidden", err)
+	}
+	if _, err := New(fake, Options{}, nil).ReplyToComment(context.Background(), in); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("no principal err = %v, want ErrUnauthorized", err)
+	}
+	if _, err := New(fake, Options{ReadOnly: true}, nil).ReplyToComment(ctxWith(writePrincipal()), in); !errors.Is(err, ErrReadOnly) {
+		t.Fatalf("read-only err = %v, want ErrReadOnly", err)
+	}
+	if fake.createCommentCalls != 0 {
+		t.Fatalf("create calls = %d, want 0", fake.createCommentCalls)
+	}
+}
+
+func TestReplyToCommentValidatesText(t *testing.T) {
+	blocks := make([]string, 501)
+	for i := range blocks {
+		blocks[i] = "paragraph"
+	}
+	cases := []struct {
+		name string
+		in   ReplyToCommentInput
+	}{
+		{"invalid comment id", ReplyToCommentInput{CommentID: "not-a-uuid", Text: "Thanks"}},
+		{"empty text", ReplyToCommentInput{CommentID: commentA}},
+		{"blank text", ReplyToCommentInput{CommentID: commentA, Text: " \n\t\n "}},
+		{"too long", ReplyToCommentInput{CommentID: commentA, Text: strings.Repeat("a", 10001)}},
+		{"control character", ReplyToCommentInput{CommentID: commentA, Text: "hello\x00world"}},
+		{"too many blocks", ReplyToCommentInput{CommentID: commentA, Text: strings.Join(blocks, "\n\n")}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeClient{comment: rootComment(pageA, spaceA), page: docmostPageContent(pageA, spaceA)}
+			svc := New(fake, Options{}, nil)
+			_, err := svc.ReplyToComment(ctxWith(writePrincipal()), tc.in)
+			if !errors.Is(err, ErrValidation) {
+				t.Fatalf("err = %v, want ErrValidation", err)
+			}
+			if fake.getCommentID != "" {
+				t.Fatalf("GetComment called with %q, want no upstream call", fake.getCommentID)
+			}
+			if fake.createCommentCalls != 0 {
+				t.Fatalf("create calls = %d, want 0", fake.createCommentCalls)
+			}
+		})
+	}
+}
+
+func TestReplyToCommentRejectsReplyParent(t *testing.T) {
+	parent := rootComment(pageA, spaceA)
+	parent.ParentCommentID = stringPtr(commentB)
+	fake := &fakeClient{comment: parent, page: docmostPageContent(pageA, spaceA)}
+	svc := New(fake, Options{}, nil)
+	_, err := svc.ReplyToComment(ctxWith(writePrincipal()), ReplyToCommentInput{CommentID: commentA, Text: "Thanks"})
+	if !errors.Is(err, ErrValidation) {
+		t.Fatalf("err = %v, want ErrValidation", err)
+	}
+	if fake.createCommentCalls != 0 {
+		t.Fatalf("create calls = %d, want 0", fake.createCommentCalls)
+	}
+}
+
+func TestReplyToCommentChecksRealSpace(t *testing.T) {
+	limited := Principal{ID: "limited", Scopes: []Scope{ScopeRead, ScopePagesWrite}, AllowedSpaces: []string{spaceA}}
+
+	t.Run("page in another space", func(t *testing.T) {
+		fake := &fakeClient{comment: rootComment(pageB, spaceB), page: docmostPageContent(pageB, spaceB)}
+		_, err := New(fake, Options{}, nil).ReplyToComment(ctxWith(limited), ReplyToCommentInput{CommentID: commentA, Text: "Thanks"})
+		if !errors.Is(err, ErrCommentNotFound) {
+			t.Fatalf("err = %v, want ErrCommentNotFound", err)
+		}
+		if fake.createCommentCalls != 0 {
+			t.Fatalf("create calls = %d, want 0", fake.createCommentCalls)
+		}
+	})
+
+	t.Run("parent space differs from page", func(t *testing.T) {
+		fake := &fakeClient{comment: rootComment(pageA, spaceB), page: docmostPageContent(pageA, spaceA)}
+		_, err := New(fake, Options{}, nil).ReplyToComment(ctxWith(writePrincipal()), ReplyToCommentInput{CommentID: commentA, Text: "Thanks"})
+		if !errors.Is(err, ErrCommentNotFound) {
+			t.Fatalf("err = %v, want ErrCommentNotFound", err)
+		}
+		if fake.createCommentCalls != 0 {
+			t.Fatalf("create calls = %d, want 0", fake.createCommentCalls)
+		}
+	})
+}
+
+func TestReplyToCommentParentNotFound(t *testing.T) {
+	fake := &fakeClient{page: docmostPageContent(pageA, spaceA), getCommentErr: docmost.ErrNotFound}
+	svc := New(fake, Options{}, nil)
+	_, err := svc.ReplyToComment(ctxWith(writePrincipal()), ReplyToCommentInput{CommentID: commentA, Text: "Thanks"})
+	if !errors.Is(err, ErrCommentNotFound) {
+		t.Fatalf("err = %v, want ErrCommentNotFound", err)
+	}
+	if fake.createCommentCalls != 0 {
+		t.Fatalf("create calls = %d, want 0", fake.createCommentCalls)
+	}
+}
+
+func TestReplyToCommentSuccess(t *testing.T) {
+	parentID := commentA
+	fake := &fakeClient{
+		comment: rootComment(pageA, spaceA),
+		page:    docmostPageContent(pageA, spaceA),
+		createdComment: docmost.Comment{
+			ID:              commentB,
+			PageID:          pageA,
+			SpaceID:         spaceA,
+			ParentCommentID: &parentID,
+			Type:            "page",
+			Creator:         &docmost.CommentAuthor{ID: "u2", Name: "Bridge"},
+			Content:         json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Thanks"},{"type":"hardBreak"},{"type":"text","text":"for the update"}]}]}`),
+		},
+	}
+	svc := New(fake, Options{}, nil)
+	got, err := svc.ReplyToComment(ctxWith(writePrincipal()), ReplyToCommentInput{CommentID: commentA, Text: "Thanks\nfor the update"})
+	if err != nil {
+		t.Fatalf("ReplyToComment: %v", err)
+	}
+	if fake.getCommentID != commentA {
+		t.Fatalf("GetComment id = %q, want %q", fake.getCommentID, commentA)
+	}
+	if fake.createCommentCalls != 1 {
+		t.Fatalf("create calls = %d, want 1", fake.createCommentCalls)
+	}
+	params := fake.createCommentParams
+	if params.PageID != pageA {
+		t.Fatalf("create page_id = %q, want %q", params.PageID, pageA)
+	}
+	if params.ParentCommentID != commentA {
+		t.Fatalf("create parent_comment_id = %q, want %q", params.ParentCommentID, commentA)
+	}
+	if params.Type != "page" {
+		t.Fatalf("create type = %q, want page", params.Type)
+	}
+	var doc pmWriteNode
+	if err := json.Unmarshal([]byte(params.Content), &doc); err != nil {
+		t.Fatalf("content is not a JSON object string: %v", err)
+	}
+	if doc.Type != "doc" || len(doc.Content) != 1 || doc.Content[0].Type != "paragraph" {
+		t.Fatalf("content doc = %+v, want one paragraph", doc)
+	}
+	inline := doc.Content[0].Content
+	if len(inline) != 3 || inline[1].Type != "hardBreak" || inline[0].Text != "Thanks" || inline[2].Text != "for the update" {
+		t.Fatalf("inline content = %+v, want text, hardBreak, text", inline)
+	}
+
+	if got.ID != commentB {
+		t.Fatalf("id = %q, want %q", got.ID, commentB)
+	}
+	if got.ParentCommentID == nil || *got.ParentCommentID != commentA {
+		t.Fatalf("parent_comment_id = %v, want %q", got.ParentCommentID, commentA)
+	}
+	if got.Resolved != nil {
+		t.Fatalf("resolved = %v, want nil", got.Resolved)
+	}
+	if got.Author == nil || got.Author.Name != "Bridge" {
+		t.Fatalf("author = %+v, want Bridge", got.Author)
+	}
+	if got.Text != "Thanks\nfor the update" {
+		t.Fatalf("text = %q, want projected created content", got.Text)
+	}
+}
+
+func TestReplyToCommentRejectsMismatchedCreate(t *testing.T) {
+	parentID := commentA
+	cases := []struct {
+		name    string
+		created docmost.Comment
+	}{
+		{"wrong page", docmost.Comment{ID: commentB, PageID: pageB, ParentCommentID: &parentID}},
+		{"missing parent", docmost.Comment{ID: commentB, PageID: pageA}},
+		{"wrong parent", docmost.Comment{ID: commentB, PageID: pageA, ParentCommentID: stringPtr(commentB)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeClient{
+				comment:        rootComment(pageA, spaceA),
+				page:           docmostPageContent(pageA, spaceA),
+				createdComment: tc.created,
+			}
+			_, err := New(fake, Options{}, nil).ReplyToComment(ctxWith(writePrincipal()), ReplyToCommentInput{CommentID: commentA, Text: "Thanks"})
+			if !errors.Is(err, ErrUpstream) {
+				t.Fatalf("err = %v, want ErrUpstream", err)
+			}
+		})
+	}
+}
+
+func TestReplyToCommentUpstreamErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want error
+	}{
+		{"forbidden", docmost.ErrForbidden, ErrForbidden},
+		{"not found", docmost.ErrNotFound, ErrCommentNotFound},
+		{"invalid", docmost.ErrInvalid, ErrValidation},
+		{"conflict", docmost.ErrConflict, ErrConflict},
+		{"outcome unknown", docmost.ErrOutcomeUnknown, ErrOutcomeUnknown},
+		{"timeout", docmost.ErrTimeout, ErrTimeout},
+		{"upstream", docmost.ErrUpstream, ErrUpstream},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := &fakeClient{
+				comment:          rootComment(pageA, spaceA),
+				page:             docmostPageContent(pageA, spaceA),
+				createCommentErr: tc.err,
+			}
+			_, err := New(fake, Options{}, nil).ReplyToComment(ctxWith(writePrincipal()), ReplyToCommentInput{CommentID: commentA, Text: "Thanks"})
 			if !errors.Is(err, tc.want) {
 				t.Fatalf("err = %v, want %v", err, tc.want)
 			}

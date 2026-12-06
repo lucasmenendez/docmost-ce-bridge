@@ -30,6 +30,8 @@ type fakeClient struct {
 	attachment     docmost.Attachment
 	attachmentFile docmost.AttachmentFile
 	comments       docmost.CommentList
+	comment        docmost.Comment
+	createdComment docmost.Comment
 	err            error
 }
 
@@ -66,6 +68,12 @@ func (f *fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachm
 }
 func (f *fakeClient) ListPageComments(context.Context, docmost.ListPageCommentsParams) (docmost.CommentList, error) {
 	return f.comments, f.err
+}
+func (f *fakeClient) GetComment(context.Context, string) (docmost.Comment, error) {
+	return f.comment, f.err
+}
+func (f *fakeClient) CreateComment(context.Context, docmost.CreateCommentParams) (docmost.Comment, error) {
+	return f.createdComment, f.err
 }
 
 func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
