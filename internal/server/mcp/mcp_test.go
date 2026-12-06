@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -27,6 +28,7 @@ type fakeClient struct {
 	attachments    docmost.AttachmentList
 	attachment     docmost.Attachment
 	attachmentFile docmost.AttachmentFile
+	comments       docmost.CommentList
 }
 
 func (fakeClient) Health(context.Context) error { return nil }
@@ -63,8 +65,8 @@ func (f fakeClient) GetAttachmentInfo(context.Context, string) (docmost.Attachme
 func (f fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
 	return f.attachmentFile, nil
 }
-func (fakeClient) ListPageComments(context.Context, docmost.ListPageCommentsParams) (docmost.CommentList, error) {
-	return docmost.CommentList{}, nil
+func (f fakeClient) ListPageComments(context.Context, docmost.ListPageCommentsParams) (docmost.CommentList, error) {
+	return f.comments, nil
 }
 
 type headerTransport struct {
@@ -216,7 +218,7 @@ func TestMCPTools(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
-	for _, want := range []string{"docmost_health", "list_spaces", "get_page", "list_attachments", "get_attachment", "search_pages", "create_page", "update_page"} {
+	for _, want := range []string{"docmost_health", "list_spaces", "get_page", "list_attachments", "get_attachment", "list_page_comments", "search_pages", "create_page", "update_page"} {
 		if !names[want] {
 			t.Fatalf("missing tool %q", want)
 		}
@@ -269,6 +271,150 @@ func TestMCPTools(t *testing.T) {
 
 	bad, err := session.CallTool(ctx, &mcp.CallToolParams{
 		Name:      "get_page",
+		Arguments: map[string]any{"page_id": "not-a-uuid"},
+	})
+	if err != nil {
+		t.Fatalf("CallTool invalid: %v", err)
+	}
+	if !bad.IsError {
+		t.Fatal("expected tool error for invalid UUID")
+	}
+}
+
+func TestMCPComments(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	parent := "02222222-2222-2222-2222-222222222222"
+	rootContent := json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Root comment"}]}]}`)
+	replyContent := json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Reply text"}]}]}`)
+	fake := fakeClient{
+		comments: docmost.CommentList{Items: []docmost.Comment{
+			{
+				ID:        "c-root",
+				PageID:    testPage,
+				SpaceID:   testSpace,
+				Type:      "inline",
+				Selection: "Auth section",
+				Creator:   &docmost.CommentAuthor{ID: "u1", Name: "Ada"},
+				Content:   rootContent,
+			},
+			{
+				ID:              "c-reply",
+				PageID:          testPage,
+				SpaceID:         testSpace,
+				Type:            "inline",
+				ParentCommentID: &parent,
+				Content:         replyContent,
+			},
+		}},
+	}
+	svc := bridge.New(fake, bridge.Options{}, logger)
+	handler := NewHTTPHandler(svc, version.Get(), Options{MaxBodySize: 1 << 20})
+
+	sum := bridge.HashToken(testToken)
+	auth := middleware.NewAuthenticator([]bridge.Credential{{
+		ID:          "mcp",
+		TokenSHA256: sum,
+		Scopes:      []bridge.Scope{bridge.ScopeRead},
+		AllSpaces:   true,
+	}})
+	httpServer := httptest.NewServer(auth.Middleware(handler))
+	defer httpServer.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             httpServer.URL,
+		HTTPClient:           &http.Client{Transport: headerTransport{base: http.DefaultTransport, token: testToken}},
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer session.Close()
+
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var commentsTool *mcp.Tool
+	for _, tool := range tools.Tools {
+		if tool.Name == "list_page_comments" {
+			commentsTool = tool
+		}
+	}
+	if commentsTool == nil {
+		t.Fatal("missing tool list_page_comments")
+	}
+	if commentsTool.Annotations == nil || !commentsTool.Annotations.ReadOnlyHint {
+		t.Fatalf("annotations = %+v, want readOnlyHint true", commentsTool.Annotations)
+	}
+
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name: "list_page_comments",
+		Arguments: map[string]any{
+			"page_id":         testPage,
+			"include_content": true,
+		},
+	})
+	if err != nil {
+		t.Fatalf("CallTool list_page_comments: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("tool error: %+v", result.Content)
+	}
+	if result.StructuredContent == nil {
+		t.Fatal("structured content is nil")
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal structured content: %v", err)
+	}
+	var out struct {
+		Items []struct {
+			ID              string          `json:"id"`
+			ParentCommentID *string         `json:"parent_comment_id"`
+			Text            string          `json:"text"`
+			Selection       string          `json:"selection"`
+			Resolved        json.RawMessage `json:"resolved"`
+			Content         json.RawMessage `json:"content"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal structured content: %v (raw %s)", err, raw)
+	}
+	if len(out.Items) != 2 {
+		t.Fatalf("items = %d, want 2: %s", len(out.Items), raw)
+	}
+	root := out.Items[0]
+	if root.Text != "Root comment" {
+		t.Fatalf("root text = %q, want %q", root.Text, "Root comment")
+	}
+	if root.Selection != "Auth section" {
+		t.Fatalf("root selection = %q, want %q", root.Selection, "Auth section")
+	}
+	if string(root.Resolved) != "false" {
+		t.Fatalf("root resolved = %s, want false", root.Resolved)
+	}
+	if len(root.Content) == 0 || root.Content[0] != '{' {
+		t.Fatalf("root content = %s, want a JSON object", root.Content)
+	}
+	var content struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(root.Content, &content); err != nil || content.Type != "doc" {
+		t.Fatalf("root content = %s, want ProseMirror doc", root.Content)
+	}
+	reply := out.Items[1]
+	if reply.ParentCommentID == nil || *reply.ParentCommentID != parent {
+		t.Fatalf("reply parent = %v, want %q", reply.ParentCommentID, parent)
+	}
+	if string(reply.Resolved) != "null" {
+		t.Fatalf("reply resolved = %s, want null", reply.Resolved)
+	}
+
+	bad, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_page_comments",
 		Arguments: map[string]any{"page_id": "not-a-uuid"},
 	})
 	if err != nil {
