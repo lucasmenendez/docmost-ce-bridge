@@ -27,19 +27,27 @@ type Options struct {
 
 // Handler implements the REST endpoints.
 type Handler struct {
-	svc      *bridge.Service
-	maxBody  int64
-	version  version.Info
-	features Features
+	svc       *bridge.Service
+	maxBody   int64
+	maxUpload int64
+	uploadSem chan struct{}
+	version   version.Info
+	features  Features
 }
 
 // NewHandler builds a REST handler.
 func NewHandler(svc *bridge.Service, opts Options) *Handler {
+	maxUpload := opts.MaxUploadBytes
+	if maxUpload <= 0 {
+		maxUpload = defaultMaxUploadBytes
+	}
 	return &Handler{
-		svc:      svc,
-		maxBody:  opts.MaxBodySize,
-		version:  opts.Version,
-		features: opts.Features,
+		svc:       svc,
+		maxBody:   opts.MaxBodySize,
+		maxUpload: maxUpload,
+		uploadSem: make(chan struct{}, uploadConcurrency),
+		version:   opts.Version,
+		features:  opts.Features,
 	}
 }
 
@@ -58,6 +66,7 @@ func (h *Handler) routes() []route {
 		{http.MethodGet, "/bridge/v1/pages/{page_id}", h.GetPage},
 		{http.MethodGet, "/bridge/v1/pages/{page_id}/children", h.ListChildPages},
 		{http.MethodGet, "/bridge/v1/pages/{page_id}/attachments", h.ListAttachments},
+		{http.MethodPost, "/bridge/v1/pages/{page_id}/attachments", h.UploadAttachment},
 		{http.MethodGet, "/bridge/v1/pages/{page_id}/comments", h.ListComments},
 		{http.MethodGet, "/bridge/v1/attachments/{attachment_id}", h.GetAttachment},
 		{http.MethodPost, "/bridge/v1/pages", h.CreatePage},

@@ -81,8 +81,8 @@ func documentedAPIRoutes(t *testing.T, spec []byte) map[string]bool {
 // review: update this count together with routes() and openapi.yaml.
 func TestAPIRouteCount(t *testing.T) {
 	h := &Handler{}
-	if got := len(h.routes()); got != 14 {
-		t.Fatalf("len(routes()) = %d, want 14", got)
+	if got := len(h.routes()); got != 15 {
+		t.Fatalf("len(routes()) = %d, want 15", got)
 	}
 }
 
