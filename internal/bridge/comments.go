@@ -107,7 +107,6 @@ func normalizeComment(c docmost.Comment, includeContent bool) Comment {
 		ParentCommentID: c.ParentCommentID,
 		Type:            normalizeCommentType(c.Type),
 		Selection:       sanitizeCommentSelection(c.Selection),
-		ResolvedAt:      c.ResolvedAt,
 		CreatedAt:       c.CreatedAt,
 		EditedAt:        c.EditedAt,
 	}
@@ -117,6 +116,7 @@ func normalizeComment(c docmost.Comment, includeContent bool) Comment {
 	if c.ParentCommentID == nil {
 		resolved := c.ResolvedAt != nil
 		out.Resolved = &resolved
+		out.ResolvedAt = c.ResolvedAt
 		if resolved && c.ResolvedBy != nil {
 			out.ResolvedBy = &CommentAuthor{ID: c.ResolvedBy.ID, Name: c.ResolvedBy.Name}
 		}

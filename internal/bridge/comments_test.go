@@ -236,6 +236,9 @@ func TestListPageCommentsMapping(t *testing.T) {
 	if reply.ResolvedBy != nil {
 		t.Fatalf("reply resolved_by = %+v, want nil", reply.ResolvedBy)
 	}
+	if reply.ResolvedAt != nil {
+		t.Fatalf("reply resolved_at = %v, want nil", reply.ResolvedAt)
+	}
 	if reply.ParentCommentID == nil || *reply.ParentCommentID != parent {
 		t.Fatalf("parent = %v, want %q", reply.ParentCommentID, parent)
 	}
