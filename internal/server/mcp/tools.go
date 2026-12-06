@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,12 +128,45 @@ type replyToCommentInput struct {
 	Text      string `json:"text" jsonschema:"Plain-text reply body, at most 10000 characters."`
 }
 
-func registerTools(server *mcp.Server, svc *bridge.Service) {
+type attachFileInput struct {
+	PageID        string `json:"page_id" jsonschema:"Target page UUID."`
+	FileName      string `json:"file_name" jsonschema:"File name including its extension; Docmost derives the media type from it."`
+	ContentBase64 string `json:"content_base64" jsonschema:"Standard base64 encoding of the file bytes."`
+	MIMEType      string `json:"mime_type,omitempty" jsonschema:"Optional declared media type. Policy only: Docmost derives the stored type from the file extension."`
+	MaxBytes      int64  `json:"max_bytes,omitempty" jsonschema:"Maximum decoded bytes accepted for this call. Defaults to the effective MCP upload limit and can never exceed it."`
+	As            string `json:"as,omitempty" jsonschema:"Embed style for the returned Markdown: link (default) or image."`
+}
+
+type attachFileOutput struct {
+	Attachment bridge.Attachment `json:"attachment"`
+	URL        string            `json:"url"`
+	Path       string            `json:"path"`
+	Markdown   string            `json:"markdown"`
+	Bytes      int64             `json:"bytes"`
+	SHA256     string            `json:"sha256"`
+}
+
+// mcpBase64EncodedOverhead is the extra decoded size implied by padding when
+// sizing a base64 value before decoding it.
+const mcpBase64EncodedOverhead = 2
+
+var mcpBase64Encodings = []*base64.Encoding{
+	base64.StdEncoding,
+	base64.RawStdEncoding,
+	base64.URLEncoding,
+	base64.RawURLEncoding,
+}
+
+func registerTools(server *mcp.Server, svc *bridge.Service, opts Options) {
 	readOnly := true
 	notDestructive := false
 	notIdempotent := false
 	destructive := true
 	closedWorld := false
+
+	// The MCP body cap leaves room for the JSON envelope; base64 adds about 33%
+	// overhead, so the largest file that can fit is derived once here.
+	effectiveMaxUploadBytes := min(svc.MaxUploadBytes(), (opts.MaxBodySize*3)/4-4096)
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "docmost_health",
@@ -398,6 +432,69 @@ without checking the page first.`,
 		}
 		return nil, out, nil
 	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  "attach_file",
+		Title: "Attach a file to a Docmost page",
+		Description: `Upload a small file to an existing Docmost page from base64 content.
+This tool is create-only: it never overwrites or renames an attachment, and repeating
+the same call creates a new attachment each time, so it is not idempotent. After a
+timeout, list the page attachments and compare the file name, size and SHA-256 before
+retrying. The file name, including its extension, determines the stored media type;
+mime_type only participates in the policy check. MCP requests are size limited, so use
+the REST multipart endpoint for large files.`,
+		Annotations: &mcp.ToolAnnotations{
+			ReadOnlyHint:    false,
+			DestructiveHint: &notDestructive,
+			IdempotentHint:  notIdempotent,
+			OpenWorldHint:   &closedWorld,
+		},
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in attachFileInput) (*mcp.CallToolResult, attachFileOutput, error) {
+		maxBytes := effectiveMaxUploadBytes
+		switch {
+		case in.MaxBytes < 0:
+			return nil, attachFileOutput{}, toolError(mcpValidationError("max_bytes must not be negative"))
+		case in.MaxBytes > effectiveMaxUploadBytes:
+			return nil, attachFileOutput{}, toolError(mcpValidationError("max_bytes exceeds the MCP upload limit of %d bytes", effectiveMaxUploadBytes))
+		case in.MaxBytes > 0:
+			maxBytes = in.MaxBytes
+		}
+
+		// DecodedLen is checked first so an oversized encoded value is rejected
+		// before allocating its decoded form. Padding can add up to two bytes.
+		if int64(base64.StdEncoding.DecodedLen(len(in.ContentBase64))) > maxBytes+mcpBase64EncodedOverhead {
+			return nil, attachFileOutput{}, toolError(mcpTooLargeError("file exceeds max_bytes"))
+		}
+		data, err := decodeMCPBase64(in.ContentBase64)
+		if err != nil {
+			return nil, attachFileOutput{}, toolError(err)
+		}
+		if len(data) == 0 {
+			return nil, attachFileOutput{}, toolError(mcpValidationError("content_base64 is required and must not be empty"))
+		}
+		if int64(len(data)) > maxBytes {
+			return nil, attachFileOutput{}, toolError(mcpTooLargeError("file exceeds max_bytes"))
+		}
+
+		out, err := svc.AttachFile(ctx, bridge.AttachFileInput{
+			PageID:   in.PageID,
+			FileName: in.FileName,
+			MIMEType: in.MIMEType,
+			Data:     data,
+			As:       bridge.AttachmentEmbed(in.As),
+		})
+		if err != nil {
+			return nil, attachFileOutput{}, toolError(err)
+		}
+		return nil, attachFileOutput{
+			Attachment: out.Attachment,
+			URL:        out.URL,
+			Path:       out.Path,
+			Markdown:   out.Markdown,
+			Bytes:      out.Bytes,
+			SHA256:     out.SHA256,
+		}, nil
+	})
 }
 
 func toPageOutput(p bridge.PageContent) (pageOutput, error) {
@@ -463,4 +560,29 @@ func toolError(err error) error {
 		return fmt.Errorf("%s: %s", be.Code, be.Message)
 	}
 	return errors.New("internal_error: An internal error occurred.")
+}
+
+// decodeMCPBase64 accepts the standard and URL alphabets, padded or raw.
+func decodeMCPBase64(value string) ([]byte, error) {
+	if value == "" {
+		return nil, mcpValidationError("content_base64 is required and must not be empty")
+	}
+	for _, encoding := range mcpBase64Encodings {
+		if data, err := encoding.DecodeString(value); err == nil {
+			return data, nil
+		}
+	}
+	return nil, mcpValidationError("content_base64 is not valid base64")
+}
+
+func mcpValidationError(format string, args ...any) error {
+	clone := *bridge.ErrValidation
+	clone.Message = fmt.Sprintf(format, args...)
+	return &clone
+}
+
+func mcpTooLargeError(format string, args ...any) error {
+	clone := *bridge.ErrTooLarge
+	clone.Message = fmt.Sprintf(format, args...)
+	return &clone
 }
