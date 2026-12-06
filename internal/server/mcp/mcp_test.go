@@ -31,6 +31,8 @@ type fakeClient struct {
 	comments       docmost.CommentList
 	comment        docmost.Comment
 	createdComment docmost.Comment
+	uploaded       docmost.Attachment
+	uploadErr      error
 }
 
 func (fakeClient) Health(context.Context) error { return nil }
@@ -75,6 +77,9 @@ func (f fakeClient) GetComment(context.Context, string) (docmost.Comment, error)
 }
 func (f fakeClient) CreateComment(context.Context, docmost.CreateCommentParams) (docmost.Comment, error) {
 	return f.createdComment, nil
+}
+func (f fakeClient) UploadAttachment(context.Context, docmost.UploadAttachmentParams) (docmost.Attachment, error) {
+	return f.uploaded, f.uploadErr
 }
 
 type headerTransport struct {

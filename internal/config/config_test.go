@@ -65,6 +65,34 @@ func TestLoadMaxAttachmentBytes(t *testing.T) {
 	}
 }
 
+func TestLoadMaxUploadBytes(t *testing.T) {
+	cfg, err := LoadFrom(env(baseEnv()))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.MaxUploadBytes != DefaultMaxUploadBytes {
+		t.Fatalf("max upload bytes = %d, want %d", cfg.MaxUploadBytes, DefaultMaxUploadBytes)
+	}
+
+	e := baseEnv()
+	e["BRIDGE_MAX_UPLOAD_BYTES"] = "4096"
+	cfg, err = LoadFrom(env(e))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.MaxUploadBytes != 4096 {
+		t.Fatalf("max upload bytes = %d, want 4096", cfg.MaxUploadBytes)
+	}
+
+	for _, raw := range []string{"0", "-1"} {
+		e = baseEnv()
+		e["BRIDGE_MAX_UPLOAD_BYTES"] = raw
+		if _, err := LoadFrom(env(e)); err == nil {
+			t.Fatalf("expected error for max upload bytes %q", raw)
+		}
+	}
+}
+
 func TestLoadReadOnlyToken(t *testing.T) {
 	e := baseEnv()
 	e["BRIDGE_READ_ONLY"] = "true"

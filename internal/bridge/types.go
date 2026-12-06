@@ -86,6 +86,24 @@ const (
 	RenderBinary AttachmentRender = "binary"
 )
 
+// AttachmentEmbed selects how an uploaded attachment is embedded in Markdown.
+type AttachmentEmbed string
+
+const (
+	EmbedLink  AttachmentEmbed = "link"
+	EmbedImage AttachmentEmbed = "image"
+)
+
+// AttachmentUpload is the result of attaching a file to a page.
+type AttachmentUpload struct {
+	Attachment Attachment `json:"attachment"`
+	URL        string     `json:"url"`
+	Path       string     `json:"path"`
+	Markdown   string     `json:"markdown"`
+	Bytes      int64      `json:"bytes"`
+	SHA256     string     `json:"sha256"`
+}
+
 // AttachmentDownload is an attachment together with its raw body.
 type AttachmentDownload struct {
 	Attachment
@@ -144,6 +162,14 @@ type ListAttachmentsInput struct {
 type GetAttachmentInput struct {
 	AttachmentID string
 	MaxBytes     int64
+}
+
+type AttachFileInput struct {
+	PageID   string
+	FileName string
+	MIMEType string
+	Data     []byte
+	As       AttachmentEmbed
 }
 
 type CreatePageInput struct {

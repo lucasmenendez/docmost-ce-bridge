@@ -24,9 +24,13 @@ type DocmostClient interface {
 	ListPageComments(ctx context.Context, params docmost.ListPageCommentsParams) (docmost.CommentList, error)
 	GetComment(ctx context.Context, commentID string) (docmost.Comment, error)
 	CreateComment(ctx context.Context, params docmost.CreateCommentParams) (docmost.Comment, error)
+	UploadAttachment(ctx context.Context, params docmost.UploadAttachmentParams) (docmost.Attachment, error)
 }
 
-const defaultMaxAttachmentBytes int64 = 16 << 20
+const (
+	defaultMaxAttachmentBytes int64 = 16 << 20
+	defaultMaxUploadBytes     int64 = 16 << 20
+)
 
 // Limits bounds request sizes and pagination.
 type Limits struct {
@@ -63,6 +67,7 @@ type Options struct {
 	EnableDestructive  bool
 	Limits             Limits
 	MaxAttachmentBytes int64
+	MaxUploadBytes     int64
 }
 
 // Service applies validation and authorization before calling Docmost.
@@ -80,6 +85,9 @@ func New(client DocmostClient, opts Options, logger *slog.Logger) *Service {
 	if opts.MaxAttachmentBytes <= 0 {
 		opts.MaxAttachmentBytes = defaultMaxAttachmentBytes
 	}
+	if opts.MaxUploadBytes <= 0 {
+		opts.MaxUploadBytes = defaultMaxUploadBytes
+	}
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -87,6 +95,9 @@ func New(client DocmostClient, opts Options, logger *slog.Logger) *Service {
 }
 
 func (s *Service) limits() Limits { return s.opts.Limits }
+
+// MaxUploadBytes returns the largest file the bridge accepts in an upload.
+func (s *Service) MaxUploadBytes() int64 { return s.opts.MaxUploadBytes }
 
 func (s *Service) authorize(ctx context.Context, scope Scope) (Principal, error) {
 	p, ok := PrincipalFromContext(ctx)

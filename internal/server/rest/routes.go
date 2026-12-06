@@ -19,8 +19,10 @@ type Features struct {
 // Options configures the REST handler.
 type Options struct {
 	MaxBodySize int64
-	Version     version.Info
-	Features    Features
+	// MaxUploadBytes is consumed by the upload handler (see upload.go).
+	MaxUploadBytes int64
+	Version        version.Info
+	Features       Features
 }
 
 // Handler implements the REST endpoints.

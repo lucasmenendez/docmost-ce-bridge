@@ -13,6 +13,8 @@ import (
 // Options configures the MCP handler.
 type Options struct {
 	MaxBodySize int64
+	// MaxUploadBytes is consumed by the upload handler (see upload.go).
+	MaxUploadBytes int64
 }
 
 const instructions = `This server provides access to a self-hosted Docmost Community workspace.

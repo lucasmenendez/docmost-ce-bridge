@@ -40,6 +40,7 @@ var (
 	ErrUpstream             = &Error{Code: "upstream_error", Status: http.StatusBadGateway, Message: "Docmost returned an error."}
 	ErrUpstreamAuth         = &Error{Code: "upstream_auth_failed", Status: http.StatusServiceUnavailable, Message: "The bridge could not authenticate with Docmost."}
 	ErrUnavailable          = &Error{Code: "upstream_unavailable", Status: http.StatusServiceUnavailable, Message: "Docmost is unavailable."}
+	ErrServerBusy           = &Error{Code: "server_busy", Status: http.StatusServiceUnavailable, Message: "The bridge is at capacity. Retry later."}
 	ErrTimeout              = &Error{Code: "upstream_timeout", Status: http.StatusGatewayTimeout, Message: "Docmost did not respond in time."}
 	ErrOutcomeUnknown       = &Error{Code: "operation_outcome_unknown", Status: http.StatusGatewayTimeout, Message: "The write may have been applied but its outcome is unknown."}
 )
