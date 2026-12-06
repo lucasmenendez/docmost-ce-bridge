@@ -1,6 +1,6 @@
 services:
   docmost-bridge:
-    image: ghcr.io/OWNER/docmost-bridge:0.1.0
+    image: ghcr.io/OWNER/docmost-bridge:latest
     restart: unless-stopped
     environment:
       DOCMOST_URL: http://docmost:3000
