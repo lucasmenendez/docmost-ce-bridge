@@ -22,7 +22,7 @@ const (
 func uploadResponse(pageID string) string {
 	return `{"id":"` + testAttachmentID + `","fileName":"` + testUploadName +
 		`","fileExt":"txt","fileSize":14,"mimeType":"text/plain","pageId":"` + pageID +
-		`","spaceId":"` + testAttachmentSP + `","type":"attachment",` +
+		`","spaceId":"` + testAttachmentSP + `","type":"file",` +
 		`"createdAt":"2026-12-06T20:00:00.000Z","url":"https://docs.example.com/api/files/` +
 		testAttachmentID + `/` + testUploadName + `"}`
 }
