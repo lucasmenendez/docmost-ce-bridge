@@ -27,6 +27,7 @@ var (
 	ErrReadOnly             = &Error{Code: "forbidden", Status: http.StatusForbidden, Message: "The bridge is running in read-only mode."}
 	ErrNotFound             = &Error{Code: "not_found", Status: http.StatusNotFound, Message: "The requested resource was not found."}
 	ErrPageNotFound         = &Error{Code: "page_not_found", Status: http.StatusNotFound, Message: "The requested page was not found."}
+	ErrCommentNotFound      = &Error{Code: "comment_not_found", Status: http.StatusNotFound, Message: "The requested comment was not found."}
 	ErrSpaceNotFound        = &Error{Code: "space_not_found", Status: http.StatusNotFound, Message: "The requested space was not found."}
 	ErrAttachmentNotFound   = &Error{Code: "attachment_not_found", Status: http.StatusNotFound, Message: "The requested attachment was not found."}
 	ErrUnsupportedMediaType = &Error{Code: "unsupported_media_type", Status: http.StatusUnsupportedMediaType, Message: "The attachment media type is not allowed."}

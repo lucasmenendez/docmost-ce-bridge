@@ -77,6 +77,15 @@ func documentedAPIRoutes(t *testing.T, spec []byte) map[string]bool {
 	return routes
 }
 
+// TestAPIRouteCount guards against registering routes without documentation
+// review: update this count together with routes() and openapi.yaml.
+func TestAPIRouteCount(t *testing.T) {
+	h := &Handler{}
+	if got := len(h.routes()); got != 14 {
+		t.Fatalf("len(routes()) = %d, want 14", got)
+	}
+}
+
 // TestDocsOpenAPISynced keeps docs/openapi.yaml identical to the embedded spec.
 func TestDocsOpenAPISynced(t *testing.T) {
 	docs, err := os.ReadFile("../../../docs/openapi.yaml")

@@ -59,6 +59,7 @@ func (h *Handler) routes() []route {
 		{http.MethodGet, "/bridge/v1/pages/{page_id}/comments", h.ListComments},
 		{http.MethodGet, "/bridge/v1/attachments/{attachment_id}", h.GetAttachment},
 		{http.MethodPost, "/bridge/v1/pages", h.CreatePage},
+		{http.MethodPost, "/bridge/v1/comments/{comment_id}/replies", h.ReplyToComment},
 		{http.MethodPatch, "/bridge/v1/pages/{page_id}", h.UpdatePage},
 		{http.MethodGet, "/bridge/v1/search", h.Search},
 		{http.MethodGet, "/bridge/v1/openapi.yaml", h.OpenAPI},

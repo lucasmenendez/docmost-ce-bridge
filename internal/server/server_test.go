@@ -30,6 +30,8 @@ type fakeClient struct {
 	attachment     docmost.Attachment
 	attachmentFile docmost.AttachmentFile
 	comments       docmost.CommentList
+	comment        docmost.Comment
+	createdComment docmost.Comment
 	err            error
 }
 
@@ -67,8 +69,26 @@ func (f *fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachm
 func (f *fakeClient) ListPageComments(context.Context, docmost.ListPageCommentsParams) (docmost.CommentList, error) {
 	return f.comments, f.err
 }
+func (f *fakeClient) GetComment(context.Context, string) (docmost.Comment, error) {
+	return f.comment, f.err
+}
+func (f *fakeClient) CreateComment(context.Context, docmost.CreateCommentParams) (docmost.Comment, error) {
+	return f.createdComment, f.err
+}
 
 func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
+	t.Helper()
+	return newTestServerWithFake(t, &fakeClient{
+		spaces: docmost.SpaceList{Items: []docmost.Space{{ID: testSpace, Name: "Engineering"}}},
+		page: docmost.PageContent{
+			Page:    docmost.Page{ID: testPage, SpaceID: testSpace, Title: "Doc"},
+			Content: []byte(`"# Doc"`),
+		},
+	}, bridge.ScopeRead, bridge.ScopePagesWrite)
+}
+
+// newTestServerWithScopes builds a server whose only credential carries scopes.
+func newTestServerWithScopes(t *testing.T, scopes ...bridge.Scope) *httptest.Server {
 	t.Helper()
 	fake := &fakeClient{
 		spaces: docmost.SpaceList{Items: []docmost.Space{{ID: testSpace, Name: "Engineering"}}},
@@ -77,6 +97,12 @@ func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
 			Content: []byte(`"# Doc"`),
 		},
 	}
+	ts, _ := newTestServerWithFake(t, fake, scopes...)
+	return ts
+}
+
+func newTestServerWithFake(t *testing.T, fake *fakeClient, scopes ...bridge.Scope) (*httptest.Server, *fakeClient) {
+	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := bridge.New(fake, bridge.Options{}, logger)
 	restHandler := rest.NewHandler(svc, rest.Options{
@@ -88,7 +114,7 @@ func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
 	auth := middleware.NewAuthenticator([]bridge.Credential{{
 		ID:          "test",
 		TokenSHA256: sum,
-		Scopes:      []bridge.Scope{bridge.ScopeRead, bridge.ScopePagesWrite},
+		Scopes:      scopes,
 		AllSpaces:   true,
 	}})
 	srv := New(Options{
@@ -483,5 +509,153 @@ func TestListCommentsInvalidUUID(t *testing.T) {
 	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/not-a-uuid/comments", "", testToken)
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422", resp.StatusCode)
+	}
+}
+
+const replyPath = "/bridge/v1/comments/" + testComment + "/replies"
+
+func rootCommentFixture() docmost.Comment {
+	return docmost.Comment{
+		ID:      testComment,
+		PageID:  testPage,
+		SpaceID: testSpace,
+		Type:    "page",
+		Content: json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Is SSO supported?"}]}]}`),
+	}
+}
+
+func createdReplyFixture() docmost.Comment {
+	return docmost.Comment{
+		ID:              testCommentReply,
+		PageID:          testPage,
+		SpaceID:         testSpace,
+		ParentCommentID: ptr(testComment),
+		Type:            "page",
+		Content:         json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Thanks"}]}]}`),
+	}
+}
+
+func TestReplyToComment(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.comment = rootCommentFixture()
+	fake.createdComment = createdReplyFixture()
+
+	resp := request(t, ts, http.MethodPost, replyPath, `{"text":"Thanks"}`, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+
+	var got struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			ID              string  `json:"id"`
+			ParentCommentID *string `json:"parent_comment_id"`
+			Text            string  `json:"text"`
+			Resolved        *bool   `json:"resolved"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode body %s: %v", body, err)
+	}
+	if !got.OK {
+		t.Fatalf("ok = false, body = %s", body)
+	}
+	if got.Data.ParentCommentID == nil || *got.Data.ParentCommentID != testComment {
+		t.Fatalf("parent_comment_id = %v, want %s", got.Data.ParentCommentID, testComment)
+	}
+	if got.Data.Resolved != nil {
+		t.Fatalf("resolved = %v, want null", *got.Data.Resolved)
+	}
+	if got.Data.Text != "Thanks" {
+		t.Fatalf("text = %q, want Thanks", got.Data.Text)
+	}
+}
+
+func TestReplyToCommentRequiresToken(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.comment = rootCommentFixture()
+	fake.createdComment = createdReplyFixture()
+
+	resp := request(t, ts, http.MethodPost, replyPath, `{"text":"Thanks"}`, "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
+	}
+}
+
+func TestReplyToCommentReadOnlyTokenForbidden(t *testing.T) {
+	ts := newTestServerWithScopes(t, bridge.ScopeRead)
+
+	resp := request(t, ts, http.MethodPost, replyPath, `{"text":"Thanks"}`, testToken)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("status = %d, want 403", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "forbidden") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestReplyToCommentNotFound(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.err = docmost.ErrNotFound
+
+	resp := request(t, ts, http.MethodPost, replyPath, `{"text":"Thanks"}`, testToken)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "comment_not_found") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestReplyToCommentInvalidBody(t *testing.T) {
+	cases := map[string]struct {
+		path string
+		body string
+	}{
+		"empty text":    {replyPath, `{"text":""}`},
+		"invalid uuid":  {"/bridge/v1/comments/not-a-uuid/replies", `{"text":"Thanks"}`},
+		"unknown field": {replyPath, `{"text":"Thanks","unexpected":true}`},
+		"invalid json":  {replyPath, `{"text":`},
+		"missing text":  {replyPath, `{}`},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ts, fake := newTestServer(t)
+			fake.comment = rootCommentFixture()
+			fake.createdComment = createdReplyFixture()
+
+			resp := request(t, ts, http.MethodPost, tc.path, tc.body, testToken)
+			if resp.StatusCode != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422", resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestReplyToCommentWrongContentType(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.comment = rootCommentFixture()
+	fake.createdComment = createdReplyFixture()
+
+	req, err := http.NewRequest(http.MethodPost, ts.URL+replyPath, strings.NewReader(`{"text":"Thanks"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "text/plain")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "invalid_request") {
+		t.Fatalf("body = %s", body)
 	}
 }

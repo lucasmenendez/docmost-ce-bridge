@@ -366,6 +366,9 @@ func (c *Client) login(ctx context.Context) (session, error) {
 
 func (c *Client) networkError(ctx context.Context, err error, write bool) error {
 	if ctxErr := ctx.Err(); ctxErr != nil {
+		if write {
+			return &Error{Kind: KindOutcomeUnknown, Message: ErrOutcomeUnknown.Message, Err: ctxErr}
+		}
 		return contextError(ctx)
 	}
 	var netErr net.Error

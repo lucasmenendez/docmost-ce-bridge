@@ -27,12 +27,19 @@ type fakeClient struct {
 	attachment           docmost.Attachment
 	attachmentFile       docmost.AttachmentFile
 	comments             docmost.CommentList
+	comment              docmost.Comment
+	createdComment       docmost.Comment
 	commentErr           error
+	getCommentErr        error
+	createCommentErr     error
 	err                  error
 	listParams           docmost.ListPagesParams
 	searchParam          docmost.SearchParams
 	attachmentListParams docmost.ListPageAttachmentsParams
 	commentListParams    docmost.ListPageCommentsParams
+	createCommentParams  docmost.CreateCommentParams
+	getCommentID         string
+	createCommentCalls   int
 	attachmentInfoID     string
 	downloadParams       docmost.DownloadAttachmentParams
 	createCalls          int
@@ -96,6 +103,23 @@ func (f *fakeClient) ListPageComments(_ context.Context, p docmost.ListPageComme
 	f.commentListParams = p
 	f.commentCalls++
 	return f.comments, f.commentErr
+}
+
+func (f *fakeClient) GetComment(_ context.Context, id string) (docmost.Comment, error) {
+	f.getCommentID = id
+	if f.getCommentErr != nil {
+		return docmost.Comment{}, f.getCommentErr
+	}
+	return f.comment, nil
+}
+
+func (f *fakeClient) CreateComment(_ context.Context, p docmost.CreateCommentParams) (docmost.Comment, error) {
+	f.createCommentCalls++
+	f.createCommentParams = p
+	if f.createCommentErr != nil {
+		return docmost.Comment{}, f.createCommentErr
+	}
+	return f.createdComment, nil
 }
 
 func ctxWith(p Principal) context.Context {

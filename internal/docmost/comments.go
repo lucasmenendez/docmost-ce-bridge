@@ -7,7 +7,11 @@ import (
 	"time"
 )
 
-const pageCommentsPath = "/api/comments"
+const (
+	pageCommentsPath  = "/api/comments"
+	commentInfoPath   = "/api/comments/info"
+	commentCreatePath = "/api/comments/create"
+)
 
 // CommentAuthor is the upstream subset of a user embedded in a comment.
 type CommentAuthor struct {
@@ -76,4 +80,42 @@ func (c *Client) ListPageComments(ctx context.Context, p ListPageCommentsParams)
 		next = *raw.Meta.NextCursor
 	}
 	return CommentList{Items: items, HasMore: raw.Meta.HasNextPage, NextCursor: next}, nil
+}
+
+// GetComment returns a single comment after the upstream permission check.
+func (c *Client) GetComment(ctx context.Context, commentID string) (Comment, error) {
+	var comment Comment
+	payload := map[string]string{"commentId": commentID}
+	if err := c.do(ctx, http.MethodPost, commentInfoPath, payload, &comment, false); err != nil {
+		return Comment{}, err
+	}
+	return comment, nil
+}
+
+// CreateCommentParams describes a new comment or reply.
+type CreateCommentParams struct {
+	PageID          string
+	ParentCommentID string
+	Content         string // ProseMirror document as a JSON string
+	Type            string
+}
+
+// CreateComment creates a comment. The write is never retried after an
+// ambiguous network failure.
+func (c *Client) CreateComment(ctx context.Context, p CreateCommentParams) (Comment, error) {
+	payload := map[string]any{
+		"pageId":  p.PageID,
+		"content": p.Content,
+	}
+	if p.ParentCommentID != "" {
+		payload["parentCommentId"] = p.ParentCommentID
+	}
+	if p.Type != "" {
+		payload["type"] = p.Type
+	}
+	var comment Comment
+	if err := c.do(ctx, http.MethodPost, commentCreatePath, payload, &comment, true); err != nil {
+		return Comment{}, err
+	}
+	return comment, nil
 }

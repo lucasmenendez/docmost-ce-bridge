@@ -6,7 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const (
@@ -274,5 +277,241 @@ func TestListPageCommentsTooLarge(t *testing.T) {
 	_, err := c.ListPageComments(context.Background(), ListPageCommentsParams{PageID: testCommentPageID})
 	if !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("err = %v, want ErrTooLarge", err)
+	}
+}
+
+const testCommentDoc = `{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Thanks"}]}]}`
+
+func TestGetComment(t *testing.T) {
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case loginPath:
+			http.SetCookie(w, &http.Cookie{Name: authToken, Value: "tok"})
+		case commentInfoPath:
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode payload: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"success":true,"status":200,"data":{` +
+				`"id":"` + testCommentRootID + `","pageId":"` + testCommentPageID + `",` +
+				`"spaceId":"` + testCommentSpaceID + `","parentCommentId":null,"type":"page",` +
+				`"content":{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"root"}]}]},` +
+				`"creator":{"id":"` + testCommentAuthorID + `","name":"Reviewer","avatarUrl":null},` +
+				`"resolvedBy":null,"resolvedAt":null,"createdAt":"2026-12-06T09:00:00Z"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv.URL, 0)
+	comment, err := c.GetComment(context.Background(), testCommentRootID)
+	if err != nil {
+		t.Fatalf("GetComment: %v", err)
+	}
+	if payload["commentId"] != testCommentRootID {
+		t.Fatalf("payload = %#v", payload)
+	}
+	if comment.ID != testCommentRootID || comment.PageID != testCommentPageID || comment.SpaceID != testCommentSpaceID {
+		t.Fatalf("comment = %+v", comment)
+	}
+	if comment.ParentCommentID != nil {
+		t.Fatalf("parent = %v, want nil", *comment.ParentCommentID)
+	}
+	if comment.Type != "page" {
+		t.Fatalf("type = %q, want page", comment.Type)
+	}
+	var doc struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(comment.Content, &doc); err != nil || doc.Type != "doc" {
+		t.Fatalf("content = %s (err %v)", comment.Content, err)
+	}
+	if comment.Creator == nil || comment.Creator.Name != "Reviewer" {
+		t.Fatalf("creator = %+v", comment.Creator)
+	}
+	if comment.ResolvedBy != nil {
+		t.Fatalf("resolved by = %+v, want nil", comment.ResolvedBy)
+	}
+}
+
+func TestGetCommentNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case loginPath:
+			http.SetCookie(w, &http.Cookie{Name: authToken, Value: "tok"})
+		case commentInfoPath:
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv.URL, 0)
+	_, err := c.GetComment(context.Background(), testCommentRootID)
+	if !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestCreateComment(t *testing.T) {
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case loginPath:
+			http.SetCookie(w, &http.Cookie{Name: authToken, Value: "tok"})
+		case commentCreatePath:
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode payload: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"success":true,"status":200,"data":{` +
+				`"id":"` + testCommentReplyID + `","pageId":"` + testCommentPageID + `",` +
+				`"spaceId":"` + testCommentSpaceID + `","parentCommentId":"` + testCommentRootID + `",` +
+				`"type":"page","content":{"type":"doc","content":[]},` +
+				`"creator":{"id":"` + testCommentAuthorID + `","name":"Bridge Verifier","avatarUrl":null},` +
+				`"resolvedBy":null,"resolvedAt":null,"createdAt":"2026-12-06T09:05:00Z"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv.URL, 0)
+	comment, err := c.CreateComment(context.Background(), CreateCommentParams{
+		PageID:          testCommentPageID,
+		ParentCommentID: testCommentRootID,
+		Content:         testCommentDoc,
+		Type:            "page",
+	})
+	if err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	if payload["pageId"] != testCommentPageID || payload["parentCommentId"] != testCommentRootID || payload["type"] != "page" {
+		t.Fatalf("payload = %#v", payload)
+	}
+	if _, ok := payload["content"].(string); !ok {
+		t.Fatalf("content = %#v, want JSON string", payload["content"])
+	}
+	if payload["content"] != testCommentDoc {
+		t.Fatalf("content = %v, want %s", payload["content"], testCommentDoc)
+	}
+	if comment.ID != testCommentReplyID || comment.PageID != testCommentPageID {
+		t.Fatalf("comment = %+v", comment)
+	}
+	if comment.ParentCommentID == nil || *comment.ParentCommentID != testCommentRootID {
+		t.Fatalf("parent = %v, want %s", comment.ParentCommentID, testCommentRootID)
+	}
+	if comment.Creator == nil || comment.Creator.Name != "Bridge Verifier" {
+		t.Fatalf("creator = %+v", comment.Creator)
+	}
+	if !json.Valid(comment.Content) {
+		t.Fatalf("content = %s, want valid JSON", comment.Content)
+	}
+}
+
+func TestCreateCommentContentIsString(t *testing.T) {
+	var payload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case loginPath:
+			http.SetCookie(w, &http.Cookie{Name: authToken, Value: "tok"})
+		case commentCreatePath:
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+				t.Errorf("decode payload: %v", err)
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"id":"` + testCommentReplyID + `"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	c := newTestClient(t, srv.URL, 0)
+	if _, err := c.CreateComment(context.Background(), CreateCommentParams{
+		PageID:          testCommentPageID,
+		ParentCommentID: testCommentRootID,
+		Content:         testCommentDoc,
+		Type:            "page",
+	}); err != nil {
+		t.Fatalf("CreateComment: %v", err)
+	}
+	if got := reflect.TypeOf(payload["content"]); got != reflect.TypeOf("") {
+		t.Fatalf("content type = %v, want %v", got, reflect.TypeOf(""))
+	}
+}
+
+func TestCreateCommentErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		want   error
+	}{
+		{name: "forbidden", status: http.StatusForbidden, want: ErrForbidden},
+		{name: "not found", status: http.StatusNotFound, want: ErrNotFound},
+		{name: "invalid", status: http.StatusUnprocessableEntity, want: ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case loginPath:
+					http.SetCookie(w, &http.Cookie{Name: authToken, Value: "tok"})
+				case commentCreatePath:
+					w.WriteHeader(tc.status)
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			c := newTestClient(t, srv.URL, 0)
+			_, err := c.CreateComment(context.Background(), CreateCommentParams{
+				PageID:          testCommentPageID,
+				ParentCommentID: testCommentRootID,
+				Content:         testCommentDoc,
+				Type:            "page",
+			})
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreateCommentContextCancellationIsOutcomeUnknown(t *testing.T) {
+	release := make(chan struct{})
+	var creates atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == loginPath {
+			http.SetCookie(w, &http.Cookie{Name: authToken, Value: "tok"})
+			return
+		}
+		if r.URL.Path == commentCreatePath {
+			creates.Add(1)
+			<-release
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	c := newTestClient(t, srv.URL, 0)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err := c.CreateComment(ctx, CreateCommentParams{
+		PageID:          testCommentPageID,
+		ParentCommentID: testCommentRootID,
+		Content:         testCommentDoc,
+		Type:            "page",
+	})
+	if !errors.Is(err, ErrOutcomeUnknown) {
+		t.Fatalf("err = %v, want ErrOutcomeUnknown", err)
+	}
+	if errors.Is(err, ErrTimeout) {
+		t.Fatalf("err = %v, want ambiguous outcome rather than read timeout", err)
+	}
+	if got := creates.Load(); got != 1 {
+		t.Fatalf("create requests = %d, want 1", got)
 	}
 }
