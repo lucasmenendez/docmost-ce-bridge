@@ -10,7 +10,8 @@ import (
 )
 
 const (
-	// defaultMaxUploadBytes mirrors the bridge default when Options leaves it unset.
+	// defaultMaxUploadBytes is the last-resort fallback when neither Options
+	// nor the service carry a limit.
 	defaultMaxUploadBytes int64 = 16 << 20
 	// uploadRequestBodySlack bounds multipart headers and text fields on top of
 	// the file limit. The file itself is still capped separately.

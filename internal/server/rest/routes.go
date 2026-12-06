@@ -38,6 +38,9 @@ type Handler struct {
 // NewHandler builds a REST handler.
 func NewHandler(svc *bridge.Service, opts Options) *Handler {
 	maxUpload := opts.MaxUploadBytes
+	if maxUpload <= 0 && svc != nil {
+		maxUpload = svc.MaxUploadBytes()
+	}
 	if maxUpload <= 0 {
 		maxUpload = defaultMaxUploadBytes
 	}

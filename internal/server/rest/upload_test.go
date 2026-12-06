@@ -164,6 +164,20 @@ func decodeUploadResponse(t *testing.T, rec *httptest.ResponseRecorder) struct {
 	return got
 }
 
+func TestNewHandlerFallsBackToServiceUploadLimit(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	svc := bridge.New(&uploadFakeClient{page: uploadPageFixture()}, bridge.Options{MaxUploadBytes: 5 << 20}, logger)
+	h := NewHandler(svc, Options{})
+	if h.maxUpload != 5<<20 {
+		t.Fatalf("max upload = %d, want %d", h.maxUpload, int64(5<<20))
+	}
+
+	// A nil service keeps the last-resort default instead of panicking.
+	if got := NewHandler(nil, Options{}).maxUpload; got != defaultMaxUploadBytes {
+		t.Fatalf("nil service max upload = %d, want %d", got, defaultMaxUploadBytes)
+	}
+}
+
 func TestUploadAttachmentREST(t *testing.T) {
 	fake := &uploadFakeClient{page: uploadPageFixture()}
 	data := []byte("hello")
