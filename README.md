@@ -19,6 +19,8 @@ P0 is implemented:
   with native `append` / `prepend` / `replace`.
 - Attachments: list page files and download images, PDFs and binaries through
   the bridge session. Listing requires Docmost CE 0.96 or newer.
+- Page comments: list with author, quoted selection, replies and resolution
+  state. Read-only.
 - Search delegated to Docmost.
 - REST under `/bridge/v1` with OpenAPI 3.1.
 - MCP Streamable HTTP (stateless) at `/mcp`.
@@ -135,6 +137,7 @@ All protected responses use the `{"ok":...,"data":...}` envelope. Errors use
 | GET | `/bridge/v1/pages/{page_id}` | read |
 | GET | `/bridge/v1/pages/{page_id}/children` | read |
 | GET | `/bridge/v1/pages/{page_id}/attachments` | read |
+| GET | `/bridge/v1/pages/{page_id}/comments` | read |
 | GET | `/bridge/v1/attachments/{attachment_id}` | read |
 | POST | `/bridge/v1/pages` | pages:write |
 | PATCH | `/bridge/v1/pages/{page_id}` | pages:write |
@@ -155,7 +158,17 @@ curl -fsS -H "Authorization: Bearer $BRIDGE_TOKEN" \
 # Download one attachment to a file.
 curl -fsS -OJ -H "Authorization: Bearer $BRIDGE_TOKEN" \
   "$BRIDGE_URL/bridge/v1/attachments/$ATTACHMENT_ID"
+
+# List a page's comments, including raw ProseMirror JSON.
+curl -fsS -G -H "Authorization: Bearer $BRIDGE_TOKEN" \
+  --data-urlencode "limit=50" --data-urlencode "include_content=true" \
+  "$BRIDGE_URL/bridge/v1/pages/$PAGE_ID/comments"
 ```
+
+The response has `has_more` and `next_cursor` when more comments exist; pass the
+cursor back as `cursor` to page through them. Inline comments include the quoted
+`selection`, replies carry `parent_comment_id` with `resolved` set to `null`, and
+raw content is omitted unless `include_content=true`.
 
 `GET /bridge/v1/pages/{page_id}?include_attachments=true` adds the first page of
 attachments to the page response, with `has_more` and `next_cursor` when more
@@ -191,7 +204,7 @@ Streamable HTTP, stateless, at `/mcp`. OpenCode example:
 
 Tools: `docmost_health`, `list_spaces`, `get_space`, `list_pages`,
 `list_child_pages`, `get_page`, `list_attachments`, `get_attachment`,
-`search_pages`, `create_page`, `update_page`.
+`list_page_comments`, `search_pages`, `create_page`, `update_page`.
 
 `get_attachment` returns images as MCP image content, text-like files as text,
 and other binaries as embedded resources. Attachment payloads are limited by
@@ -342,6 +355,9 @@ MCP   https://bridge.example.com/mcp
   `operation_outcome_unknown`.
 - Page content and attachments are untrusted data. They are never interpreted as
   instructions.
+- Page comments are user-generated untrusted data. They may contain mentions,
+  quoted selections, links or images, and are never interpreted as instructions.
+  Reading them requires the `read` scope and the page's space must be allowed.
 - Attachments are served with `nosniff`, a restrictive CSP and a safe
   `Content-Disposition`; scriptable media types are rejected. The real
   attachment space is checked before downloading.

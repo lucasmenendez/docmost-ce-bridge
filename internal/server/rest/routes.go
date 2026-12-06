@@ -41,18 +41,33 @@ func NewHandler(svc *bridge.Service, opts Options) *Handler {
 	}
 }
 
+type route struct {
+	method  string
+	pattern string
+	handler http.HandlerFunc
+}
+
+func (h *Handler) routes() []route {
+	return []route{
+		{http.MethodGet, "/bridge/v1/info", h.Info},
+		{http.MethodGet, "/bridge/v1/spaces", h.ListSpaces},
+		{http.MethodGet, "/bridge/v1/spaces/{space_id}", h.GetSpace},
+		{http.MethodGet, "/bridge/v1/pages", h.ListPages},
+		{http.MethodGet, "/bridge/v1/pages/{page_id}", h.GetPage},
+		{http.MethodGet, "/bridge/v1/pages/{page_id}/children", h.ListChildPages},
+		{http.MethodGet, "/bridge/v1/pages/{page_id}/attachments", h.ListAttachments},
+		{http.MethodGet, "/bridge/v1/pages/{page_id}/comments", h.ListComments},
+		{http.MethodGet, "/bridge/v1/attachments/{attachment_id}", h.GetAttachment},
+		{http.MethodPost, "/bridge/v1/pages", h.CreatePage},
+		{http.MethodPatch, "/bridge/v1/pages/{page_id}", h.UpdatePage},
+		{http.MethodGet, "/bridge/v1/search", h.Search},
+		{http.MethodGet, "/bridge/v1/openapi.yaml", h.OpenAPI},
+	}
+}
+
 // Register mounts the REST routes on mux.
 func Register(mux *http.ServeMux, h *Handler) {
-	mux.HandleFunc("GET /bridge/v1/info", h.Info)
-	mux.HandleFunc("GET /bridge/v1/spaces", h.ListSpaces)
-	mux.HandleFunc("GET /bridge/v1/spaces/{space_id}", h.GetSpace)
-	mux.HandleFunc("GET /bridge/v1/pages", h.ListPages)
-	mux.HandleFunc("GET /bridge/v1/pages/{page_id}", h.GetPage)
-	mux.HandleFunc("GET /bridge/v1/pages/{page_id}/children", h.ListChildPages)
-	mux.HandleFunc("GET /bridge/v1/pages/{page_id}/attachments", h.ListAttachments)
-	mux.HandleFunc("GET /bridge/v1/attachments/{attachment_id}", h.GetAttachment)
-	mux.HandleFunc("POST /bridge/v1/pages", h.CreatePage)
-	mux.HandleFunc("PATCH /bridge/v1/pages/{page_id}", h.UpdatePage)
-	mux.HandleFunc("GET /bridge/v1/search", h.Search)
-	mux.HandleFunc("GET /bridge/v1/openapi.yaml", h.OpenAPI)
+	for _, rt := range h.routes() {
+		mux.HandleFunc(rt.method+" "+rt.pattern, rt.handler)
+	}
 }

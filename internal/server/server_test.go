@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
@@ -28,6 +29,7 @@ type fakeClient struct {
 	attachments    docmost.AttachmentList
 	attachment     docmost.Attachment
 	attachmentFile docmost.AttachmentFile
+	comments       docmost.CommentList
 	err            error
 }
 
@@ -61,6 +63,9 @@ func (f *fakeClient) GetAttachmentInfo(context.Context, string) (docmost.Attachm
 }
 func (f *fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
 	return f.attachmentFile, f.err
+}
+func (f *fakeClient) ListPageComments(context.Context, docmost.ListPageCommentsParams) (docmost.CommentList, error) {
+	return f.comments, f.err
 }
 
 func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
@@ -335,6 +340,147 @@ func TestGetPageIncludeAttachments(t *testing.T) {
 func TestInvalidIncludeAttachments(t *testing.T) {
 	ts, _ := newTestServer(t)
 	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/"+testPage+"?include_attachments=maybe", "", testToken)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", resp.StatusCode)
+	}
+}
+
+const (
+	testComment      = "0192f0c4-0000-7000-8000-000000000001"
+	testCommentReply = "0192f0c5-0000-7000-8000-000000000002"
+	testCommentUser  = "0192f0a1-0000-7000-8000-000000000003"
+)
+
+func commentFixture() docmost.CommentList {
+	return docmost.CommentList{
+		Items: []docmost.Comment{
+			{
+				ID:        testComment,
+				PageID:    testPage,
+				Type:      "inline",
+				Content:   json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Should this mention SSO?"}]}]}`),
+				Selection: "Authentication",
+				Creator:   &docmost.CommentAuthor{ID: testCommentUser, Name: "Ada Lovelace"},
+			},
+			{
+				ID:              testCommentReply,
+				PageID:          testPage,
+				ParentCommentID: ptr(testComment),
+				Type:            "inline",
+				Content:         json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Yes, and link the setup guide."}]}]}`),
+				Creator:         &docmost.CommentAuthor{ID: testCommentUser, Name: "Grace Hopper"},
+			},
+		},
+		HasMore:    true,
+		NextCursor: "next",
+	}
+}
+
+func TestListComments(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.comments = commentFixture()
+
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/"+testPage+"/comments", "", testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+
+	var got struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Items []struct {
+				ID              string  `json:"id"`
+				ParentCommentID *string `json:"parent_comment_id"`
+				Text            string  `json:"text"`
+				Selection       string  `json:"selection"`
+				Resolved        *bool   `json:"resolved"`
+			} `json:"items"`
+			NextCursor string `json:"next_cursor"`
+			HasMore    *bool  `json:"has_more"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decode body %s: %v", body, err)
+	}
+	if !got.OK || len(got.Data.Items) != 2 {
+		t.Fatalf("body = %s", body)
+	}
+	root := got.Data.Items[0]
+	if root.Text != "Should this mention SSO?" || root.Selection != "Authentication" {
+		t.Fatalf("root = %+v", root)
+	}
+	if root.Resolved == nil || *root.Resolved {
+		t.Fatalf("root resolved = %v, want false", root.Resolved)
+	}
+	reply := got.Data.Items[1]
+	if reply.ParentCommentID == nil || *reply.ParentCommentID != testComment {
+		t.Fatalf("reply parent_comment_id = %v, want %s", reply.ParentCommentID, testComment)
+	}
+	if reply.Resolved != nil {
+		t.Fatalf("reply resolved = %v, want null", *reply.Resolved)
+	}
+	if got.Data.NextCursor != "next" || got.Data.HasMore == nil || !*got.Data.HasMore {
+		t.Fatalf("pagination = %q %v", got.Data.NextCursor, got.Data.HasMore)
+	}
+	if !strings.Contains(string(body), `"resolved":null`) {
+		t.Fatalf("body lacks null resolved reply: %s", body)
+	}
+}
+
+func TestListCommentsIncludeContent(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.comments = commentFixture()
+	base := "/bridge/v1/pages/" + testPage + "/comments"
+
+	without := request(t, ts, http.MethodGet, base, "", testToken)
+	if without.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", without.StatusCode)
+	}
+	body, _ := io.ReadAll(without.Body)
+	if strings.Contains(string(body), `"content"`) {
+		t.Fatalf("content present without include_content: %s", body)
+	}
+
+	with := request(t, ts, http.MethodGet, base+"?include_content=true", "", testToken)
+	if with.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", with.StatusCode)
+	}
+	body, _ = io.ReadAll(with.Body)
+	if !strings.Contains(string(body), `"content"`) {
+		t.Fatalf("content missing with include_content: %s", body)
+	}
+}
+
+func TestListCommentsNotFound(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.err = docmost.ErrNotFound
+
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/"+testPage+"/comments", "", testToken)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "page_not_found") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestListCommentsInvalidParams(t *testing.T) {
+	for _, query := range []string{"limit=abc", "limit=101", "include_content=maybe"} {
+		t.Run(query, func(t *testing.T) {
+			ts, _ := newTestServer(t)
+			resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/"+testPage+"/comments?"+query, "", testToken)
+			if resp.StatusCode != http.StatusUnprocessableEntity {
+				t.Fatalf("status = %d, want 422", resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestListCommentsInvalidUUID(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/not-a-uuid/comments", "", testToken)
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want 422", resp.StatusCode)
 	}

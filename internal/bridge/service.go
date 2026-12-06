@@ -21,6 +21,7 @@ type DocmostClient interface {
 	ListPageAttachments(ctx context.Context, params docmost.ListPageAttachmentsParams) (docmost.AttachmentList, error)
 	GetAttachmentInfo(ctx context.Context, attachmentID string) (docmost.Attachment, error)
 	DownloadAttachment(ctx context.Context, params docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error)
+	ListPageComments(ctx context.Context, params docmost.ListPageCommentsParams) (docmost.CommentList, error)
 }
 
 const defaultMaxAttachmentBytes int64 = 16 << 20

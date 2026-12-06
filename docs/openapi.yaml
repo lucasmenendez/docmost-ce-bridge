@@ -172,6 +172,29 @@ paths:
                 $ref: "#/components/schemas/AttachmentListEnvelope"
         "404":
           $ref: "#/components/responses/Error"
+  /bridge/v1/pages/{page_id}/comments:
+    get:
+      summary: List page comments
+      parameters:
+        - $ref: "#/components/parameters/PageID"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: include_content
+          in: query
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Page comments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommentListEnvelope"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /bridge/v1/attachments/{attachment_id}:
     get:
       summary: Download an attachment
@@ -400,6 +423,72 @@ components:
           type: boolean
         data:
           $ref: "#/components/schemas/AttachmentList"
+    CommentAuthor:
+      type: object
+      required: [id, name]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+    Comment:
+      type: object
+      required: [id, page_id, parent_comment_id, type, text, resolved]
+      properties:
+        id:
+          type: string
+          format: uuid
+        page_id:
+          type: string
+          format: uuid
+        parent_comment_id:
+          type: [string, "null"]
+          format: uuid
+        type:
+          type: string
+          enum: [page, inline]
+        author:
+          $ref: "#/components/schemas/CommentAuthor"
+        text:
+          type: string
+        text_truncated:
+          type: boolean
+        selection:
+          type: string
+        resolved:
+          type: [boolean, "null"]
+        resolved_by:
+          $ref: "#/components/schemas/CommentAuthor"
+        resolved_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        edited_at:
+          type: string
+          format: date-time
+        content: {}
+    CommentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Comment"
+        has_more:
+          type: boolean
+        next_cursor:
+          type: string
+    CommentListEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/CommentList"
     SearchResult:
       type: object
       required: [page_id, space_id, title]
