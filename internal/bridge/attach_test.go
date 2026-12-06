@@ -339,6 +339,38 @@ func TestAttachFileReturnsMetadataAndMarkdown(t *testing.T) {
 	})
 }
 
+func TestAttachFileImageEmbedExtensions(t *testing.T) {
+	t.Run("heic without a declared type", func(t *testing.T) {
+		f := attachFake("diagram.heic")
+		svc := New(f, Options{}, nil)
+		in := attachInput("diagram.heic")
+		in.As = EmbedImage
+		up, err := svc.AttachFile(ctxWith(writePrincipal()), in)
+		if err != nil {
+			t.Fatalf("AttachFile: %v", err)
+		}
+		if f.uploadCalls != 1 {
+			t.Fatalf("upload calls = %d, want 1", f.uploadCalls)
+		}
+		if !strings.HasPrefix(up.Markdown, "![diagram.heic](") {
+			t.Fatalf("markdown = %q, want an image embed", up.Markdown)
+		}
+	})
+
+	t.Run("text is rejected before upload", func(t *testing.T) {
+		f := attachFake("notes.txt")
+		svc := New(f, Options{}, nil)
+		in := attachInput("notes.txt")
+		in.As = EmbedImage
+		if _, err := svc.AttachFile(ctxWith(writePrincipal()), in); !errors.Is(err, ErrValidation) {
+			t.Fatalf("err = %v, want ErrValidation", err)
+		}
+		if f.uploadCalls != 0 {
+			t.Fatalf("upload calls = %d, want 0", f.uploadCalls)
+		}
+	})
+}
+
 func TestAttachFileUpstreamErrors(t *testing.T) {
 	cases := []struct {
 		name string

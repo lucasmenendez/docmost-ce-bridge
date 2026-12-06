@@ -34,6 +34,19 @@ var deniedUploadExtensions = map[string]struct{}{
 	".swf":   {},
 }
 
+// imageUploadExtensions are accepted for as=image independently of the host
+// MIME table, which is absent in the scratch image.
+var imageUploadExtensions = map[string]struct{}{
+	".png": {}, ".jpg": {}, ".jpeg": {}, ".gif": {}, ".webp": {}, ".avif": {},
+	".bmp": {}, ".tif": {}, ".tiff": {}, ".ico": {}, ".svg": {},
+	".heic": {}, ".heif": {}, ".apng": {},
+}
+
+func isImageUploadExtension(fileName string) bool {
+	_, ok := imageUploadExtensions[strings.ToLower(path.Ext(fileName))]
+	return ok
+}
+
 var markdownNameEscaper = strings.NewReplacer(`\`, `\\`, `[`, `\[`, `]`, `\]`)
 
 // AttachFile uploads a single file to an existing page after authorizing the
@@ -66,7 +79,7 @@ func (s *Service) AttachFile(ctx context.Context, in AttachFileInput) (Attachmen
 	if err != nil {
 		return AttachmentUpload{}, err
 	}
-	if as == EmbedImage && !strings.HasPrefix(mediaBase(extensionUploadMIME(fileName)), "image/") {
+	if as == EmbedImage && !isImageUploadExtension(fileName) {
 		return AttachmentUpload{}, validationError("as=image requires an image file")
 	}
 
