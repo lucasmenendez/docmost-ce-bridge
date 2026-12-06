@@ -26,14 +26,18 @@ type fakeClient struct {
 	attachments          docmost.AttachmentList
 	attachment           docmost.Attachment
 	attachmentFile       docmost.AttachmentFile
+	comments             docmost.CommentList
+	commentErr           error
 	err                  error
 	listParams           docmost.ListPagesParams
 	searchParam          docmost.SearchParams
 	attachmentListParams docmost.ListPageAttachmentsParams
+	commentListParams    docmost.ListPageCommentsParams
 	attachmentInfoID     string
 	downloadParams       docmost.DownloadAttachmentParams
 	createCalls          int
 	updateCalls          int
+	commentCalls         int
 }
 
 func (f *fakeClient) Health(context.Context) error { return f.err }
@@ -86,6 +90,12 @@ func (f *fakeClient) GetAttachmentInfo(_ context.Context, id string) (docmost.At
 func (f *fakeClient) DownloadAttachment(_ context.Context, p docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
 	f.downloadParams = p
 	return f.attachmentFile, f.err
+}
+
+func (f *fakeClient) ListPageComments(_ context.Context, p docmost.ListPageCommentsParams) (docmost.CommentList, error) {
+	f.commentListParams = p
+	f.commentCalls++
+	return f.comments, f.commentErr
 }
 
 func ctxWith(p Principal) context.Context {

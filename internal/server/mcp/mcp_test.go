@@ -63,6 +63,9 @@ func (f fakeClient) GetAttachmentInfo(context.Context, string) (docmost.Attachme
 func (f fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
 	return f.attachmentFile, nil
 }
+func (fakeClient) ListPageComments(context.Context, docmost.ListPageCommentsParams) (docmost.CommentList, error) {
+	return docmost.CommentList{}, nil
+}
 
 type headerTransport struct {
 	base  http.RoundTripper

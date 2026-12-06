@@ -62,6 +62,9 @@ func (f *fakeClient) GetAttachmentInfo(context.Context, string) (docmost.Attachm
 func (f *fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
 	return f.attachmentFile, f.err
 }
+func (f *fakeClient) ListPageComments(context.Context, docmost.ListPageCommentsParams) (docmost.CommentList, error) {
+	return docmost.CommentList{}, f.err
+}
 
 func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
 	t.Helper()
