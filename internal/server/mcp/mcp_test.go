@@ -432,3 +432,138 @@ func TestMCPComments(t *testing.T) {
 		t.Fatal("expected tool error for invalid UUID")
 	}
 }
+
+func TestMCPReplyToComment(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	rootID := "44444444-4444-4444-4444-444444444444"
+	replyID := "55555555-5555-5555-5555-555555555555"
+	rootContent := json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Please review"}]}]}`)
+	replyContent := json.RawMessage(`{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Thanks, will do."}]}]}`)
+	fake := fakeClient{
+		comment: docmost.Comment{
+			ID:      rootID,
+			PageID:  testPage,
+			SpaceID: testSpace,
+			Type:    "page",
+			Content: rootContent,
+		},
+		createdComment: docmost.Comment{
+			ID:              replyID,
+			PageID:          testPage,
+			SpaceID:         testSpace,
+			Type:            "page",
+			ParentCommentID: &rootID,
+			Creator:         &docmost.CommentAuthor{ID: "bridge", Name: "Docmost Bridge"},
+			Content:         replyContent,
+		},
+	}
+	svc := bridge.New(fake, bridge.Options{}, logger)
+	handler := NewHTTPHandler(svc, version.Get(), Options{MaxBodySize: 1 << 20})
+
+	sum := bridge.HashToken(testToken)
+	auth := middleware.NewAuthenticator([]bridge.Credential{{
+		ID:          "mcp",
+		TokenSHA256: sum,
+		Scopes:      []bridge.Scope{bridge.ScopeRead, bridge.ScopePagesWrite},
+		AllSpaces:   true,
+	}})
+	httpServer := httptest.NewServer(auth.Middleware(handler))
+	defer httpServer.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+		Endpoint:             httpServer.URL,
+		HTTPClient:           &http.Client{Transport: headerTransport{base: http.DefaultTransport, token: testToken}},
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	defer session.Close()
+
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	var replyTool *mcp.Tool
+	for _, candidate := range tools.Tools {
+		if candidate.Name == "reply_to_comment" {
+			replyTool = candidate
+		}
+	}
+	if replyTool == nil {
+		t.Fatal("missing tool reply_to_comment")
+	}
+	ann := replyTool.Annotations
+	if ann == nil {
+		t.Fatal("annotations are nil")
+	}
+	if ann.ReadOnlyHint {
+		t.Fatal("readOnlyHint = true, want false")
+	}
+	if ann.DestructiveHint == nil || *ann.DestructiveHint {
+		t.Fatalf("destructiveHint = %v, want false", ann.DestructiveHint)
+	}
+	if ann.IdempotentHint {
+		t.Fatal("idempotentHint = true, want false")
+	}
+
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "reply_to_comment",
+		Arguments: map[string]any{"comment_id": rootID, "text": "Thanks, will do."},
+	})
+	if err != nil {
+		t.Fatalf("CallTool reply_to_comment: %v", err)
+	}
+	if result.IsError {
+		t.Fatalf("tool error: %+v", result.Content)
+	}
+	if result.StructuredContent == nil {
+		t.Fatal("structured content is nil")
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatalf("marshal structured content: %v", err)
+	}
+	var out struct {
+		ID              string          `json:"id"`
+		ParentCommentID *string         `json:"parent_comment_id"`
+		Text            string          `json:"text"`
+		Resolved        json.RawMessage `json:"resolved"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatalf("unmarshal structured content: %v (raw %s)", err, raw)
+	}
+	if out.ID != replyID {
+		t.Fatalf("id = %q, want %q", out.ID, replyID)
+	}
+	if out.ParentCommentID == nil || *out.ParentCommentID != rootID {
+		t.Fatalf("parent_comment_id = %v, want %q", out.ParentCommentID, rootID)
+	}
+	if string(out.Resolved) != "null" {
+		t.Fatalf("resolved = %s, want null", out.Resolved)
+	}
+	if out.Text != "Thanks, will do." {
+		t.Fatalf("text = %q, want %q", out.Text, "Thanks, will do.")
+	}
+
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{name: "invalid uuid", args: map[string]any{"comment_id": "not-a-uuid", "text": "hi"}},
+		{name: "empty text", args: map[string]any{"comment_id": rootID, "text": "   "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "reply_to_comment", Arguments: tc.args})
+			if err != nil {
+				t.Fatalf("CallTool: %v", err)
+			}
+			if !res.IsError {
+				t.Fatalf("expected tool error, got %+v", res.StructuredContent)
+			}
+		})
+	}
+}
