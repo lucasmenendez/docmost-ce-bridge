@@ -165,8 +165,9 @@ func registerTools(server *mcp.Server, svc *bridge.Service, opts Options) {
 	closedWorld := false
 
 	// The MCP body cap leaves room for the JSON envelope; base64 adds about 33%
-	// overhead, so the largest file that can fit is derived once here.
-	effectiveMaxUploadBytes := min(svc.MaxUploadBytes(), (opts.MaxBodySize*3)/4-4096)
+	// overhead, so the largest file that can fit is derived once here. The
+	// clamp keeps a tiny body cap from producing a negative limit.
+	effectiveMaxUploadBytes := max(0, min(svc.MaxUploadBytes(), (opts.MaxBodySize*3)/4-4096))
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "docmost_health",
@@ -441,8 +442,8 @@ This tool is create-only: it never overwrites or renames an attachment, and repe
 the same call creates a new attachment each time, so it is not idempotent. After a
 timeout, list the page attachments and compare the file name, size and SHA-256 before
 retrying. The file name, including its extension, determines the stored media type;
-mime_type only participates in the policy check. MCP requests are size limited, so use
-the REST multipart endpoint for large files.`,
+mime_type only participates in the policy check. The effective limit is about 1.5 MiB
+with the default 2 MiB MCP body limit; use the REST multipart endpoint for larger files.`,
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:    false,
 			DestructiveHint: &notDestructive,

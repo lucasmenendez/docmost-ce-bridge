@@ -831,6 +831,48 @@ func TestMCPAttachFileOversizedBody(t *testing.T) {
 	}
 }
 
+func TestMCPAttachFileClampsUploadLimit(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	fake := fakeClient{uploaded: attachUploadFixture("notes.txt", "text/plain", []byte("hello world"))}
+	svc := bridge.New(fake, bridge.Options{}, logger)
+	session := connectAttachSession(t, svc, Options{MaxBodySize: 4096})
+
+	t.Run("non-empty file", func(t *testing.T) {
+		result := callAttach(t, session, map[string]any{
+			"page_id":        testPage,
+			"file_name":      "notes.txt",
+			"content_base64": base64.StdEncoding.EncodeToString([]byte("hello world")),
+		})
+		if !result.IsError {
+			t.Fatalf("expected a tool error, got %+v", result.StructuredContent)
+		}
+		if !toolResultHasText(result, "file exceeds max_bytes") {
+			t.Fatalf("error text %+v does not mention the size cap", result.Content)
+		}
+		if text := toolResultText(result); hasNegativeNumber(text) {
+			t.Fatalf("error text reports a negative limit: %s", text)
+		}
+	})
+
+	t.Run("max_bytes above the clamped limit", func(t *testing.T) {
+		result := callAttach(t, session, map[string]any{
+			"page_id":        testPage,
+			"file_name":      "notes.txt",
+			"content_base64": base64.StdEncoding.EncodeToString([]byte("hello world")),
+			"max_bytes":      5,
+		})
+		if !result.IsError {
+			t.Fatalf("expected a tool error, got %+v", result.StructuredContent)
+		}
+		if !toolResultHasText(result, "0 bytes") {
+			t.Fatalf("error text %+v does not mention 0 bytes", result.Content)
+		}
+		if text := toolResultText(result); hasNegativeNumber(text) {
+			t.Fatalf("error text reports a negative limit: %s", text)
+		}
+	})
+}
+
 func TestMCPAttachFileAnnotationsAndDescription(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	svc := bridge.New(fakeClient{}, bridge.Options{}, logger)
@@ -863,7 +905,7 @@ func TestMCPAttachFileAnnotationsAndDescription(t *testing.T) {
 		t.Fatal("idempotentHint = true, want false")
 	}
 	description := strings.ToLower(tool.Description)
-	for _, want := range []string{"create-only", "never overwrites", "not idempotent", "sha-256", "rest multipart"} {
+	for _, want := range []string{"create-only", "never overwrites", "not idempotent", "sha-256", "rest multipart", "about 1.5 mib"} {
 		if !strings.Contains(description, want) {
 			t.Fatalf("description does not mention %q: %s", want, tool.Description)
 		}
@@ -882,6 +924,25 @@ func withArg(args map[string]any, key string, value any) map[string]any {
 func toolResultHasText(result *mcp.CallToolResult, want string) bool {
 	for _, content := range result.Content {
 		if text, ok := content.(*mcp.TextContent); ok && strings.Contains(text.Text, want) {
+			return true
+		}
+	}
+	return false
+}
+
+func toolResultText(result *mcp.CallToolResult) string {
+	var b strings.Builder
+	for _, content := range result.Content {
+		if text, ok := content.(*mcp.TextContent); ok {
+			b.WriteString(text.Text)
+		}
+	}
+	return b.String()
+}
+
+func hasNegativeNumber(s string) bool {
+	for i := 0; i+1 < len(s); i++ {
+		if s[i] == '-' && s[i+1] >= '0' && s[i+1] <= '9' {
 			return true
 		}
 	}
