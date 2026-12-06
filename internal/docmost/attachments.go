@@ -59,6 +59,7 @@ type Attachment struct {
 	Type      string     `json:"type,omitempty"`
 	CreatedAt *time.Time `json:"createdAt,omitempty"`
 	UpdatedAt *time.Time `json:"updatedAt,omitempty"`
+	URL       string     `json:"url,omitempty"`
 }
 
 // AttachmentList is a cursor page of attachments.
