@@ -206,11 +206,15 @@ func TestAttachFileMIMEByExtension(t *testing.T) {
 }
 
 func TestAttachFileReportsStoredMediaType(t *testing.T) {
+	// .zzyzx is in neither Go's builtin MIME table nor the host table, so the
+	// extension-derived type is application/octet-stream on every host.
+	const fileName = "notes.zzyzx"
+
 	t.Run("upstream media type", func(t *testing.T) {
-		f := attachFake("notes.log")
+		f := attachFake(fileName)
 		f.uploaded.MIMEType = stringPtr("text/plain")
 		svc := New(f, Options{}, nil)
-		up, err := svc.AttachFile(ctxWith(writePrincipal()), attachInput("notes.log"))
+		up, err := svc.AttachFile(ctxWith(writePrincipal()), attachInput(fileName))
 		if err != nil {
 			t.Fatalf("AttachFile: %v", err)
 		}
@@ -223,25 +227,35 @@ func TestAttachFileReportsStoredMediaType(t *testing.T) {
 	})
 
 	t.Run("falls back to extension", func(t *testing.T) {
-		f := attachFake("notes.log")
+		f := attachFake(fileName)
 		svc := New(f, Options{}, nil)
-		up, err := svc.AttachFile(ctxWith(writePrincipal()), attachInput("notes.log"))
+		up, err := svc.AttachFile(ctxWith(writePrincipal()), attachInput(fileName))
 		if err != nil {
 			t.Fatalf("AttachFile: %v", err)
 		}
-		// The extension table is host dependent; on a table without .log the
-		// fallback is application/octet-stream.
-		want := extensionUploadMIME("notes.log")
-		if want == "" {
-			want = "application/octet-stream"
-		}
-		if up.Attachment.MIMEType != want {
-			t.Fatalf("mime type = %q, want extension-derived %q", up.Attachment.MIMEType, want)
+		if up.Attachment.MIMEType != "application/octet-stream" {
+			t.Fatalf("mime type = %q, want application/octet-stream", up.Attachment.MIMEType)
 		}
 		if up.Attachment.Kind != AttachmentKindFile {
 			t.Fatalf("kind = %q, want file", up.Attachment.Kind)
 		}
 	})
+}
+
+func TestImageUploadExtensions(t *testing.T) {
+	cases := []struct {
+		fileName string
+		want     bool
+	}{
+		{"diagram.heic", true},
+		{"photo.HEIF", true},
+		{"notes.txt", false},
+	}
+	for _, tc := range cases {
+		if got := isImageUploadExtension(tc.fileName); got != tc.want {
+			t.Errorf("isImageUploadExtension(%q) = %t, want %t", tc.fileName, got, tc.want)
+		}
+	}
 }
 
 func TestAttachFileReturnsMetadataAndMarkdown(t *testing.T) {
