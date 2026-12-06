@@ -203,13 +203,15 @@ wire.
 The published image is:
 
 ```text
-ghcr.io/lucasmenendez/docmost-ce-bridge:0.1.0
+ghcr.io/lucasmenendez/docmost-ce-bridge:latest
 ```
 
-Available tags: `0.1.0`, `0.1`, `0`, `latest`. Pin an exact version in
-production. Supported platforms: `linux/amd64`, `linux/arm64`, `linux/arm/v7`,
-`linux/arm/v6`, `linux/386`, `linux/riscv64`, `linux/ppc64le` and
-`linux/s390x`. The GHCR package is public, so anonymous `docker pull` works.
+Available tags: `latest` always points to the newest stable release, plus the
+pinned `0.1.0`, `0.1` and `0`. Use `latest` to follow updates, or pin an exact
+version when you need reproducible deployments. Supported platforms:
+`linux/amd64`, `linux/arm64`, `linux/arm/v7`, `linux/arm/v6`, `linux/386`,
+`linux/riscv64`, `linux/ppc64le` and `linux/s390x`. The GHCR package is public,
+so anonymous `docker pull` works.
 
 ### Alongside an existing Docmost
 
@@ -227,7 +229,7 @@ docker network ls | grep -i docmost
 ```yaml
 services:
   docmost-bridge:
-    image: ghcr.io/lucasmenendez/docmost-ce-bridge:0.1.0
+    image: ghcr.io/lucasmenendez/docmost-ce-bridge:latest
     restart: unless-stopped
     env_file:
       - ./bridge.env
@@ -295,7 +297,7 @@ The image runs as UID 65532 and needs read access to the mounted secret files:
 ```yaml
 services:
   docmost-bridge:
-    image: ghcr.io/lucasmenendez/docmost-ce-bridge:0.1.0
+    image: ghcr.io/lucasmenendez/docmost-ce-bridge:latest
     environment:
       DOCMOST_URL: http://docmost:3000
       DOCMOST_EMAIL: automation@example.com
