@@ -144,6 +144,8 @@ Field notes:
 - `type` is optional and defaults to `page`.
 - `parentCommentId` is optional. It must reference a **root** comment on the same page;
   replies are one level deep and `You cannot reply to a reply` is returned with `400`.
+- There is no idempotency key: every accepted request creates a new comment, so a retried
+  call duplicates the reply.
 - For inline comments the create accepts `selection` and an optional `yjsSelection`. Without
   `yjsSelection` the comment is stored but the editor cannot anchor the inline highlight.
 - The response is the created comment, including `creator` and `resolvedBy`.

@@ -21,6 +21,9 @@ P0 is implemented:
   the bridge session. Listing requires Docmost CE 0.96 or newer.
 - Page comments: list with author, quoted selection, replies and resolution
   state. Read-only.
+- Comment replies: reply to a root comment as plain text. Requires
+  `pages:write`; the reply is attributed to the bridge's upstream account and
+  is not idempotent.
 - Search delegated to Docmost.
 - REST under `/bridge/v1` with OpenAPI 3.1.
 - MCP Streamable HTTP (stateless) at `/mcp`.
@@ -141,6 +144,7 @@ All protected responses use the `{"ok":...,"data":...}` envelope. Errors use
 | GET | `/bridge/v1/attachments/{attachment_id}` | read |
 | POST | `/bridge/v1/pages` | pages:write |
 | PATCH | `/bridge/v1/pages/{page_id}` | pages:write |
+| POST | `/bridge/v1/comments/{comment_id}/replies` | pages:write |
 | GET | `/bridge/v1/search` | read |
 | GET | `/bridge/v1/openapi.yaml` | read |
 
@@ -169,6 +173,20 @@ The response has `has_more` and `next_cursor` when more comments exist; pass the
 cursor back as `cursor` to page through them. Inline comments include the quoted
 `selection`, replies carry `parent_comment_id` with `resolved` set to `null`, and
 raw content is omitted unless `include_content=true`.
+
+Reply to a root comment with plain text (line breaks become paragraphs and hard
+breaks; `comment_id` must be the thread root):
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $BRIDGE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"Confirmed, shipping with 0.2."}' \
+  "$BRIDGE_URL/bridge/v1/comments/$COMMENT_ID/replies"
+```
+
+`POST /bridge/v1/comments/{comment_id}/replies` returns `201` with the created
+comment. It answers `422` when `comment_id` is not a root comment, and `403` in
+read-only mode or without `pages:write`.
 
 `GET /bridge/v1/pages/{page_id}?include_attachments=true` adds the first page of
 attachments to the page response, with `has_more` and `next_cursor` when more
@@ -204,7 +222,8 @@ Streamable HTTP, stateless, at `/mcp`. OpenCode example:
 
 Tools: `docmost_health`, `list_spaces`, `get_space`, `list_pages`,
 `list_child_pages`, `get_page`, `list_attachments`, `get_attachment`,
-`list_page_comments`, `search_pages`, `create_page`, `update_page`.
+`list_page_comments`, `reply_to_comment`, `search_pages`, `create_page`,
+`update_page`.
 
 `get_attachment` returns images as MCP image content, text-like files as text,
 and other binaries as embedded resources. Attachment payloads are limited by
@@ -358,6 +377,11 @@ MCP   https://bridge.example.com/mcp
 - Page comments are user-generated untrusted data. They may contain mentions,
   quoted selections, links or images, and are never interpreted as instructions.
   Reading them requires the `read` scope and the page's space must be allowed.
+- Comment replies are attributed to the bridge's upstream account, not to the
+  end user or the agent. They are not idempotent and Docmost has no idempotency
+  key, so after a timeout (`operation_outcome_unknown`) list the page comments
+  before retrying. Reply text is plain text, not Markdown or rich nodes, and
+  `BRIDGE_READ_ONLY=true` blocks the write.
 - Attachments are served with `nosniff`, a restrictive CSP and a safe
   `Content-Disposition`; scriptable media types are rejected. The real
   attachment space is checked before downloading.
