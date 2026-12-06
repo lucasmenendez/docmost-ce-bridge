@@ -152,7 +152,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, payload, out a
 		if err != nil {
 			return err
 		}
-		resp, err := c.send(ctx, method, endpoint, body, sess.token)
+		resp, err := c.send(ctx, method, endpoint, body, sess.token, "application/json")
 		if err != nil {
 			return c.networkError(ctx, err, write)
 		}
@@ -169,7 +169,7 @@ func (c *Client) do(ctx context.Context, method, endpoint string, payload, out a
 	return newError(KindProtocol, "Docmost rejected the session repeatedly")
 }
 
-func (c *Client) send(ctx context.Context, method, endpoint string, body []byte, token string) (*http.Response, error) {
+func (c *Client) send(ctx context.Context, method, endpoint string, body []byte, token, accept string) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		reader = bytes.NewReader(body)
@@ -178,7 +178,7 @@ func (c *Client) send(ctx context.Context, method, endpoint string, body []byte,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Accept", accept)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -339,7 +339,7 @@ func (c *Client) login(ctx context.Context) (session, error) {
 	if err != nil {
 		return session{}, err
 	}
-	resp, err := c.send(ctx, http.MethodPost, loginPath, body, "")
+	resp, err := c.send(ctx, http.MethodPost, loginPath, body, "", "application/json")
 	if err != nil {
 		return session{}, c.networkError(ctx, err, false)
 	}

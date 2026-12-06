@@ -18,7 +18,12 @@ type DocmostClient interface {
 	SearchPages(ctx context.Context, params docmost.SearchParams) (docmost.SearchResults, error)
 	CreatePage(ctx context.Context, params docmost.CreatePageParams) (docmost.Page, error)
 	UpdatePage(ctx context.Context, params docmost.UpdatePageParams) (docmost.Page, error)
+	ListPageAttachments(ctx context.Context, params docmost.ListPageAttachmentsParams) (docmost.AttachmentList, error)
+	GetAttachmentInfo(ctx context.Context, attachmentID string) (docmost.Attachment, error)
+	DownloadAttachment(ctx context.Context, params docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error)
 }
+
+const defaultMaxAttachmentBytes int64 = 16 << 20
 
 // Limits bounds request sizes and pagination.
 type Limits struct {
@@ -48,10 +53,11 @@ func DefaultLimits() Limits {
 
 // Options configures the service policy.
 type Options struct {
-	ReadOnly          bool
-	EnableSpaceCreate bool
-	EnableDestructive bool
-	Limits            Limits
+	ReadOnly           bool
+	EnableSpaceCreate  bool
+	EnableDestructive  bool
+	Limits             Limits
+	MaxAttachmentBytes int64
 }
 
 // Service applies validation and authorization before calling Docmost.
@@ -65,6 +71,9 @@ type Service struct {
 func New(client DocmostClient, opts Options, logger *slog.Logger) *Service {
 	if opts.Limits.DefaultPageSize == 0 {
 		opts.Limits = DefaultLimits()
+	}
+	if opts.MaxAttachmentBytes <= 0 {
+		opts.MaxAttachmentBytes = defaultMaxAttachmentBytes
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -116,6 +125,8 @@ func mapDocmost(err error, notFound *Error) error {
 		return ErrRateLimited
 	case errors.Is(err, docmost.ErrTooLarge):
 		return ErrTooLarge
+	case errors.Is(err, docmost.ErrUnsupported):
+		return ErrUnsupportedMediaType
 	case errors.Is(err, docmost.ErrTimeout):
 		return ErrTimeout
 	case errors.Is(err, docmost.ErrOutcomeUnknown):

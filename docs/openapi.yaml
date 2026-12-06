@@ -107,6 +107,11 @@ paths:
             type: string
             enum: [markdown, html, json]
             default: markdown
+        - name: include_attachments
+          in: query
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Page and content
@@ -151,6 +156,48 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PageListEnvelope"
+  /bridge/v1/pages/{page_id}/attachments:
+    get:
+      summary: List page attachments
+      parameters:
+        - $ref: "#/components/parameters/PageID"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: Attachments
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttachmentListEnvelope"
+        "404":
+          $ref: "#/components/responses/Error"
+  /bridge/v1/attachments/{attachment_id}:
+    get:
+      summary: Download an attachment
+      parameters:
+        - $ref: "#/components/parameters/AttachmentID"
+      responses:
+        "200":
+          description: Raw attachment body
+          headers:
+            Content-Disposition:
+              schema:
+                type: string
+            X-Content-Type-Options:
+              schema:
+                type: string
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
   /bridge/v1/search:
     get:
       summary: Search pages
@@ -208,6 +255,13 @@ components:
       schema:
         type: string
         format: uuid
+    AttachmentID:
+      name: attachment_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
     SpaceIDQuery:
       name: space_id
       in: query
@@ -227,6 +281,12 @@ components:
       schema:
         type: integer
         minimum: 0
+    Cursor:
+      name: cursor
+      in: query
+      schema:
+        type: string
+        maxLength: 2048
   responses:
     Error:
       description: Error
@@ -293,6 +353,53 @@ components:
               type: string
               enum: [markdown, html, json]
             content: {}
+            attachments:
+              $ref: "#/components/schemas/AttachmentList"
+    Attachment:
+      type: object
+      required: [id, page_id, space_id, file_name, kind]
+      properties:
+        id:
+          type: string
+          format: uuid
+        page_id:
+          type: string
+          format: uuid
+        space_id:
+          type: string
+          format: uuid
+        file_name:
+          type: string
+        mime_type:
+          type: string
+        size:
+          type: integer
+          format: int64
+        kind:
+          type: string
+          enum: [image, video, pdf, file]
+        created_at:
+          type: string
+          format: date-time
+    AttachmentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Attachment"
+        has_more:
+          type: boolean
+        next_cursor:
+          type: string
+    AttachmentListEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/AttachmentList"
     SearchResult:
       type: object
       required: [page_id, space_id, title]

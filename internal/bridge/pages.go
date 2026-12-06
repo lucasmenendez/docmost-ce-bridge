@@ -84,7 +84,15 @@ func (s *Service) GetPage(ctx context.Context, in GetPageInput) (PageContent, er
 	if !p.CanAccessSpace(page.SpaceID) {
 		return PageContent{}, ErrPageNotFound
 	}
-	return normalizePageContent(page, format), nil
+	result := normalizePageContent(page, format)
+	if in.IncludeAttachments {
+		attachments, err := s.listAttachments(ctx, p, page.Page, s.limits().DefaultPageSize, "")
+		if err != nil {
+			return PageContent{}, err
+		}
+		result.Attachments = &attachments
+	}
+	return result, nil
 }
 
 // CreatePage creates a Markdown page.

@@ -23,7 +23,11 @@ const (
 	testToken = "mcp-token"
 )
 
-type fakeClient struct{}
+type fakeClient struct {
+	attachments    docmost.AttachmentList
+	attachment     docmost.Attachment
+	attachmentFile docmost.AttachmentFile
+}
 
 func (fakeClient) Health(context.Context) error { return nil }
 func (fakeClient) ListSpaces(context.Context, docmost.ListSpacesParams) (docmost.SpaceList, error) {
@@ -50,6 +54,15 @@ func (fakeClient) CreatePage(context.Context, docmost.CreatePageParams) (docmost
 func (fakeClient) UpdatePage(context.Context, docmost.UpdatePageParams) (docmost.Page, error) {
 	return docmost.Page{ID: testPage, SpaceID: testSpace, Title: "Updated"}, nil
 }
+func (f fakeClient) ListPageAttachments(context.Context, docmost.ListPageAttachmentsParams) (docmost.AttachmentList, error) {
+	return f.attachments, nil
+}
+func (f fakeClient) GetAttachmentInfo(context.Context, string) (docmost.Attachment, error) {
+	return f.attachment, nil
+}
+func (f fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
+	return f.attachmentFile, nil
+}
 
 type headerTransport struct {
 	base  http.RoundTripper
@@ -62,9 +75,110 @@ func (t headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return t.base.RoundTrip(clone)
 }
 
+const testAttachmentID = "01a24bfd-23ec-779e-b446-effe52043372"
+
+func TestMCPAttachmentKinds(t *testing.T) {
+	cases := []struct {
+		name     string
+		mimeType string
+		data     []byte
+		wantText string
+		wantBlob bool
+	}{
+		{name: "text", mimeType: "text/plain", data: []byte("hello"), wantText: "hello"},
+		{name: "binary", mimeType: "application/pdf", data: []byte("%PDF"), wantBlob: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+			fake := fakeClient{
+				attachment: docmost.Attachment{
+					ID:       testAttachmentID,
+					FileName: "file.bin",
+					PageID:   testStringPtr(testPage),
+					SpaceID:  testStringPtr(testSpace),
+					MIMEType: testStringPtr(tc.mimeType),
+				},
+				attachmentFile: docmost.AttachmentFile{Data: tc.data},
+			}
+			handler := NewHTTPHandler(bridge.New(fake, bridge.Options{}, logger), version.Get(), Options{MaxBodySize: 1 << 20})
+			sum := bridge.HashToken(testToken)
+			auth := middleware.NewAuthenticator([]bridge.Credential{{
+				ID:          "mcp",
+				TokenSHA256: sum,
+				Scopes:      []bridge.Scope{bridge.ScopeRead},
+				AllSpaces:   true,
+			}})
+			httpServer := httptest.NewServer(auth.Middleware(handler))
+			defer httpServer.Close()
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+			session, err := client.Connect(ctx, &mcp.StreamableClientTransport{
+				Endpoint:             httpServer.URL,
+				HTTPClient:           &http.Client{Transport: headerTransport{base: http.DefaultTransport, token: testToken}},
+				DisableStandaloneSSE: true,
+			}, nil)
+			if err != nil {
+				t.Fatalf("Connect: %v", err)
+			}
+			defer session.Close()
+
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{
+				Name:      "get_attachment",
+				Arguments: map[string]any{"attachment_id": testAttachmentID},
+			})
+			if err != nil {
+				t.Fatalf("CallTool: %v", err)
+			}
+			if result.IsError {
+				t.Fatalf("tool error: %+v", result.Content)
+			}
+			var foundText bool
+			var foundBlob bool
+			for _, content := range result.Content {
+				switch value := content.(type) {
+				case *mcp.TextContent:
+					if value.Text == tc.wantText {
+						foundText = true
+					}
+				case *mcp.EmbeddedResource:
+					foundBlob = value.Resource != nil && string(value.Resource.Blob) == string(tc.data)
+				}
+			}
+			if tc.wantText != "" && !foundText {
+				t.Fatalf("text content %q not found in %+v", tc.wantText, result.Content)
+			}
+			if tc.wantBlob && !foundBlob {
+				t.Fatalf("embedded resource not found in %+v", result.Content)
+			}
+		})
+	}
+}
+
+func testStringPtr(value string) *string { return &value }
+
 func TestMCPTools(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc := bridge.New(fakeClient{}, bridge.Options{}, logger)
+	fake := fakeClient{
+		attachments: docmost.AttachmentList{Items: []docmost.Attachment{{
+			ID:       testAttachmentID,
+			FileName: "shot.png",
+			PageID:   testStringPtr(testPage),
+			SpaceID:  testStringPtr(testSpace),
+			MIMEType: testStringPtr("image/png"),
+		}}},
+		attachment: docmost.Attachment{
+			ID:       testAttachmentID,
+			FileName: "shot.png",
+			PageID:   testStringPtr(testPage),
+			SpaceID:  testStringPtr(testSpace),
+			MIMEType: testStringPtr("image/png"),
+		},
+		attachmentFile: docmost.AttachmentFile{Data: []byte("png")},
+	}
+	svc := bridge.New(fake, bridge.Options{}, logger)
 	handler := NewHTTPHandler(svc, version.Get(), Options{MaxBodySize: 1 << 20})
 
 	sum := bridge.HashToken(testToken)
@@ -99,7 +213,7 @@ func TestMCPTools(t *testing.T) {
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
 	}
-	for _, want := range []string{"docmost_health", "list_spaces", "get_page", "search_pages", "create_page", "update_page"} {
+	for _, want := range []string{"docmost_health", "list_spaces", "get_page", "list_attachments", "get_attachment", "search_pages", "create_page", "update_page"} {
 		if !names[want] {
 			t.Fatalf("missing tool %q", want)
 		}
@@ -117,6 +231,37 @@ func TestMCPTools(t *testing.T) {
 	}
 	if result.StructuredContent == nil {
 		t.Fatal("structured content is nil")
+	}
+
+	attachments, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "list_attachments",
+		Arguments: map[string]any{"page_id": testPage},
+	})
+	if err != nil {
+		t.Fatalf("CallTool list_attachments: %v", err)
+	}
+	if attachments.IsError {
+		t.Fatalf("tool error: %+v", attachments.Content)
+	}
+
+	attachment, err := session.CallTool(ctx, &mcp.CallToolParams{
+		Name:      "get_attachment",
+		Arguments: map[string]any{"attachment_id": testAttachmentID},
+	})
+	if err != nil {
+		t.Fatalf("CallTool get_attachment: %v", err)
+	}
+	if attachment.IsError {
+		t.Fatalf("tool error: %+v", attachment.Content)
+	}
+	var image *mcp.ImageContent
+	for _, content := range attachment.Content {
+		if value, ok := content.(*mcp.ImageContent); ok {
+			image = value
+		}
+	}
+	if image == nil || image.MIMEType != "image/png" || string(image.Data) != "png" {
+		t.Fatalf("image content = %+v", image)
 	}
 
 	bad, err := session.CallTool(ctx, &mcp.CallToolParams{

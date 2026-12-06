@@ -17,6 +17,8 @@ P0 is implemented:
 - Spaces: list, get.
 - Pages: list roots, list children, read (Markdown/HTML/JSON), create, update
   with native `append` / `prepend` / `replace`.
+- Attachments: list page files and download images, PDFs and binaries through
+  the bridge session. Listing requires Docmost CE 0.96 or newer.
 - Search delegated to Docmost.
 - REST under `/bridge/v1` with OpenAPI 3.1.
 - MCP Streamable HTTP (stateless) at `/mcp`.
@@ -30,7 +32,8 @@ the full design and the pending verification list.
 ## Requirements
 
 - Go 1.27.4
-- A Docmost Community instance and a dedicated account
+- A Docmost Community instance and a dedicated account (0.96 or newer for
+  attachment listing)
 - A bridge bearer token of at least 256 bits
 
 Generate a token:
@@ -66,6 +69,7 @@ Copy `.env.example` to `.env` and fill in real values. Never commit `.env`.
 | `BRIDGE_ENABLE_DESTRUCTIVE` | no | `false` |
 | `BRIDGE_MAX_BODY_SIZE` | no | `2097152` |
 | `BRIDGE_MAX_RESPONSE_SIZE` | no | `16777216` |
+| `BRIDGE_MAX_ATTACHMENT_BYTES` | no | `16777216` |
 | `BRIDGE_RATE_LIMIT` | no | `120` |
 | `BRIDGE_RATE_BURST` | no | `20` |
 | `BRIDGE_MAX_CONCURRENT` | no | `16` |
@@ -130,6 +134,8 @@ All protected responses use the `{"ok":...,"data":...}` envelope. Errors use
 | GET | `/bridge/v1/pages` | read |
 | GET | `/bridge/v1/pages/{page_id}` | read |
 | GET | `/bridge/v1/pages/{page_id}/children` | read |
+| GET | `/bridge/v1/pages/{page_id}/attachments` | read |
+| GET | `/bridge/v1/attachments/{attachment_id}` | read |
 | POST | `/bridge/v1/pages` | pages:write |
 | PATCH | `/bridge/v1/pages/{page_id}` | pages:write |
 | GET | `/bridge/v1/search` | read |
@@ -141,7 +147,19 @@ curl -fsS -H "Authorization: Bearer $BRIDGE_TOKEN" \
 
 curl -fsS -G -H "Authorization: Bearer $BRIDGE_TOKEN" \
   --data-urlencode "q=authentication" "$BRIDGE_URL/bridge/v1/search"
+
+# List a page's attachments.
+curl -fsS -H "Authorization: Bearer $BRIDGE_TOKEN" \
+  "$BRIDGE_URL/bridge/v1/pages/$PAGE_ID/attachments"
+
+# Download one attachment to a file.
+curl -fsS -OJ -H "Authorization: Bearer $BRIDGE_TOKEN" \
+  "$BRIDGE_URL/bridge/v1/attachments/$ATTACHMENT_ID"
 ```
+
+`GET /bridge/v1/pages/{page_id}?include_attachments=true` adds the first page of
+attachments to the page response, with `has_more` and `next_cursor` when more
+files exist. Attachment bytes are bounded by `BRIDGE_MAX_ATTACHMENT_BYTES`.
 
 Updating content uses native Docmost operations; never concatenate a fetched
 document and replace it:
@@ -172,7 +190,13 @@ Streamable HTTP, stateless, at `/mcp`. OpenCode example:
 ```
 
 Tools: `docmost_health`, `list_spaces`, `get_space`, `list_pages`,
-`list_child_pages`, `get_page`, `search_pages`, `create_page`, `update_page`.
+`list_child_pages`, `get_page`, `list_attachments`, `get_attachment`,
+`search_pages`, `create_page`, `update_page`.
+
+`get_attachment` returns images as MCP image content, text-like files as text,
+and other binaries as embedded resources. Attachment payloads are limited by
+`BRIDGE_MAX_ATTACHMENT_BYTES`; base64 encoding in MCP adds roughly 33% on the
+wire.
 
 ## Docker Compose
 
@@ -314,7 +338,11 @@ MCP   https://bridge.example.com/mcp
   client-supplied `space_id`.
 - Writes are not retried after an ambiguous timeout; the bridge returns
   `operation_outcome_unknown`.
-- Page content is untrusted data. It is never interpreted as instructions.
+- Page content and attachments are untrusted data. They are never interpreted as
+  instructions.
+- Attachments are served with `nosniff`, a restrictive CSP and a safe
+  `Content-Disposition`; scriptable media types are rejected. The real
+  attachment space is checked before downloading.
 - Host and Origin are validated. TLS termination belongs in a trusted proxy.
 
 ## Development

@@ -50,8 +50,49 @@ type Page struct {
 // PageContent is a page together with its content.
 type PageContent struct {
 	Page
-	Format  ContentFormat   `json:"format"`
-	Content json.RawMessage `json:"content"`
+	Format      ContentFormat           `json:"format"`
+	Content     json.RawMessage         `json:"content"`
+	Attachments *ListResult[Attachment] `json:"attachments,omitempty"`
+}
+
+// AttachmentKind classifies an attachment for clients.
+type AttachmentKind string
+
+const (
+	AttachmentKindImage AttachmentKind = "image"
+	AttachmentKindVideo AttachmentKind = "video"
+	AttachmentKindPDF   AttachmentKind = "pdf"
+	AttachmentKindFile  AttachmentKind = "file"
+)
+
+// Attachment is the public representation of a page file attachment.
+type Attachment struct {
+	ID        string         `json:"id"`
+	PageID    string         `json:"page_id"`
+	SpaceID   string         `json:"space_id"`
+	FileName  string         `json:"file_name"`
+	MIMEType  string         `json:"mime_type,omitempty"`
+	Size      *int64         `json:"size,omitempty"`
+	Kind      AttachmentKind `json:"kind"`
+	CreatedAt *time.Time     `json:"created_at,omitempty"`
+}
+
+// AttachmentRender is how an attachment body should be presented.
+type AttachmentRender string
+
+const (
+	RenderImage  AttachmentRender = "image"
+	RenderText   AttachmentRender = "text"
+	RenderBinary AttachmentRender = "binary"
+)
+
+// AttachmentDownload is an attachment together with its raw body.
+type AttachmentDownload struct {
+	Attachment
+	Data        []byte           `json:"-"`
+	ContentType string           `json:"content_type"`
+	Render      AttachmentRender `json:"render"`
+	Inline      bool             `json:"inline"`
 }
 
 // SearchResult is a public search hit.
@@ -89,8 +130,20 @@ type ListPagesInput struct {
 }
 
 type GetPageInput struct {
+	PageID             string
+	Format             ContentFormat
+	IncludeAttachments bool
+}
+
+type ListAttachmentsInput struct {
 	PageID string
-	Format ContentFormat
+	Limit  int
+	Cursor string
+}
+
+type GetAttachmentInput struct {
+	AttachmentID string
+	MaxBytes     int64
 }
 
 type CreatePageInput struct {

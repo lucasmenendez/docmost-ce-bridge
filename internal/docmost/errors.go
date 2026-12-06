@@ -13,6 +13,7 @@ const (
 	KindConflict       Kind = "conflict"
 	KindRateLimited    Kind = "rate_limited"
 	KindTooLarge       Kind = "payload_too_large"
+	KindUnsupported    Kind = "unsupported_media_type"
 	KindUpstream       Kind = "upstream_error"
 	KindUnavailable    Kind = "upstream_unavailable"
 	KindTimeout        Kind = "upstream_timeout"
@@ -53,6 +54,7 @@ var (
 	ErrConflict       = &Error{Kind: KindConflict, Message: "Docmost reported a conflict"}
 	ErrRateLimited    = &Error{Kind: KindRateLimited, Message: "Docmost rate limited the request"}
 	ErrTooLarge       = &Error{Kind: KindTooLarge, Message: "Docmost response exceeded the size limit"}
+	ErrUnsupported    = &Error{Kind: KindUnsupported, Message: "Docmost rejected the media type"}
 	ErrUpstream       = &Error{Kind: KindUpstream, Message: "Docmost returned an error"}
 	ErrUnavailable    = &Error{Kind: KindUnavailable, Message: "Docmost is unavailable"}
 	ErrTimeout        = &Error{Kind: KindTimeout, Message: "Docmost request timed out"}
@@ -78,6 +80,8 @@ func statusError(status int) *Error {
 		return &Error{Kind: KindConflict, Message: "Docmost reported a conflict", Status: status}
 	case 413:
 		return &Error{Kind: KindTooLarge, Message: "Docmost rejected an oversized payload", Status: status}
+	case 415:
+		return &Error{Kind: KindUnsupported, Message: "Docmost rejected the media type", Status: status}
 	case 429:
 		return &Error{Kind: KindRateLimited, Message: "Docmost rate limited the request", Status: status}
 	default:
