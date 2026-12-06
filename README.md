@@ -17,8 +17,9 @@ P0 is implemented:
 - Spaces: list, get.
 - Pages: list roots, list children, read (Markdown/HTML/JSON), create, update
   with native `append` / `prepend` / `replace`.
-- Attachments: list page files and download images, PDFs and binaries through
-  the bridge session. Listing requires Docmost CE 0.96 or newer.
+- Attachments: list page files, download images, PDFs and binaries through the
+  bridge session, and upload a single file to an existing page (create-only).
+  Listing requires Docmost CE 0.96 or newer; upload is verified on 0.98.1.
 - Page comments: list with author, quoted selection, replies and resolution
   state. Read-only.
 - Comment replies: reply to a root comment as plain text. Requires
@@ -75,12 +76,20 @@ Copy `.env.example` to `.env` and fill in real values. Never commit `.env`.
 | `BRIDGE_MAX_BODY_SIZE` | no | `2097152` |
 | `BRIDGE_MAX_RESPONSE_SIZE` | no | `16777216` |
 | `BRIDGE_MAX_ATTACHMENT_BYTES` | no | `16777216` |
+| `BRIDGE_MAX_UPLOAD_BYTES` | no | `16777216` |
 | `BRIDGE_RATE_LIMIT` | no | `120` |
 | `BRIDGE_RATE_BURST` | no | `20` |
 | `BRIDGE_MAX_CONCURRENT` | no | `16` |
 | `BRIDGE_LOG_LEVEL` | no | `info` |
 | `BRIDGE_LOG_FORMAT` | no | `json` |
 | `BRIDGE_SHUTDOWN_TIMEOUT` | no | `15s` |
+
+`BRIDGE_MAX_ATTACHMENT_BYTES` bounds a download and `BRIDGE_MAX_UPLOAD_BYTES`
+bounds an upload. They are independent limits that happen to share the same
+default; changing one does not change the other. The server also enforces a
+15-second `ReadTimeout` (`cmd/docmost-bridge/main.go`), so a 16 MiB upload needs
+roughly 8.9 Mbps of sustained upload bandwidth. Lower `BRIDGE_MAX_UPLOAD_BYTES`
+on slow or high-latency links.
 
 Advanced authentication uses a JSON file:
 
@@ -140,6 +149,7 @@ All protected responses use the `{"ok":...,"data":...}` envelope. Errors use
 | GET | `/bridge/v1/pages/{page_id}` | read |
 | GET | `/bridge/v1/pages/{page_id}/children` | read |
 | GET | `/bridge/v1/pages/{page_id}/attachments` | read |
+| POST | `/bridge/v1/pages/{page_id}/attachments` | pages:write |
 | GET | `/bridge/v1/pages/{page_id}/comments` | read |
 | GET | `/bridge/v1/attachments/{attachment_id}` | read |
 | POST | `/bridge/v1/pages` | pages:write |
@@ -163,14 +173,47 @@ curl -fsS -H "Authorization: Bearer $BRIDGE_TOKEN" \
 curl -fsS -OJ -H "Authorization: Bearer $BRIDGE_TOKEN" \
   "$BRIDGE_URL/bridge/v1/attachments/$ATTACHMENT_ID"
 
+# Upload a file to a page (create-only).
+curl -fsS -X POST -H "Authorization: Bearer $BRIDGE_TOKEN" \
+  -F "file=@./diagram.png" -F "file_name=diagram.png" -F "as=link" \
+  "$BRIDGE_URL/bridge/v1/pages/$PAGE_ID/attachments"
+
 # List a page's comments, including raw ProseMirror JSON.
 curl -fsS -G -H "Authorization: Bearer $BRIDGE_TOKEN" \
   --data-urlencode "limit=50" --data-urlencode "include_content=true" \
   "$BRIDGE_URL/bridge/v1/pages/$PAGE_ID/comments"
 ```
 
-The response has `has_more` and `next_cursor` when more comments exist; pass the
-cursor back as `cursor` to page through them. Inline comments include the quoted
+### Attachment upload
+
+`POST /bridge/v1/pages/{page_id}/attachments` accepts one `file` part plus
+optional `file_name`, `mime_type` and `as` fields, and returns `201` with
+`attachment`, `url`, `path`, `markdown`, `bytes` and `sha256`. `url` and `path`
+are the same relative Docmost route (`/api/files/<id>/<name>`), not bridge URLs:
+open them in Docmost, not through the bridge bearer token. The default `as=link`
+returns `[name](path)`; `as=image` returns `![name](path)` and is accepted only
+for image files. Docmost never overwrites an attachment: uploading the same name
+twice creates two attachments with different IDs, so the operation is not
+idempotent. After a timeout (`operation_outcome_unknown`), list the page
+attachments and compare `file_name`, `size` and the locally computed SHA-256 with
+the returned `sha256` before retrying.
+
+The upload response already contains the Markdown to embed. A two-step insert
+reads it and appends it to the page:
+
+```bash
+curl -fsS -X POST -H "Authorization: Bearer $BRIDGE_TOKEN" \
+  -F "file=@./diagram.png" -F "file_name=diagram.png" \
+  "$BRIDGE_URL/bridge/v1/pages/$PAGE_ID/attachments" > upload.json
+MARKDOWN=$(jq -r '.data.markdown' upload.json)
+curl -fsS -X PATCH -H "Authorization: Bearer $BRIDGE_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d "$(jq -n --arg content "$MARKDOWN" '{content: $content, operation: "append"}')" \
+  "$BRIDGE_URL/bridge/v1/pages/$PAGE_ID"
+```
+
+For a page's comments, the response has `has_more` and `next_cursor` when more
+exist; pass the cursor back as `cursor` to page through them. Inline comments include the quoted
 `selection`, replies carry `parent_comment_id` with `resolved` set to `null`, and
 raw content is omitted unless `include_content=true`.
 
@@ -223,12 +266,20 @@ Streamable HTTP, stateless, at `/mcp`. OpenCode example:
 Tools: `docmost_health`, `list_spaces`, `get_space`, `list_pages`,
 `list_child_pages`, `get_page`, `list_attachments`, `get_attachment`,
 `list_page_comments`, `reply_to_comment`, `search_pages`, `create_page`,
-`update_page`.
+`update_page`, `attach_file`.
 
 `get_attachment` returns images as MCP image content, text-like files as text,
 and other binaries as embedded resources. Attachment payloads are limited by
 `BRIDGE_MAX_ATTACHMENT_BYTES`; base64 encoding in MCP adds roughly 33% on the
 wire.
+
+`attach_file` uploads base64 content to an existing page with the same
+create-only contract as REST and returns the same metadata (`attachment`, `url`,
+`path`, `markdown`, `bytes`, `sha256`). It requires `pages:write`, never
+overwrites, and is not idempotent. The MCP body limit caps one call at about
+1.5 MiB (1,568,768 bytes with the default 2 MiB body limit); use the REST
+multipart endpoint for larger files, because the whole base64 value must fit in
+the MCP request body.
 
 ## Docker Compose
 
@@ -385,6 +436,9 @@ MCP   https://bridge.example.com/mcp
 - Attachments are served with `nosniff`, a restrictive CSP and a safe
   `Content-Disposition`; scriptable media types are rejected. The real
   attachment space is checked before downloading.
+- Attachment uploads are create-only, never overwrite an existing file and are
+  not idempotent. After a timeout, list the page attachments and compare the
+  SHA-256 before retrying.
 - Host and Origin are validated. TLS termination belongs in a trusted proxy.
 
 ## Development

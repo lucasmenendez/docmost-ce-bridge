@@ -7,7 +7,7 @@
 ## Verified releases
 
 - List page comments: `0.90.0`, `0.96.0`, `0.97.0`, `0.98.1` (source inspection).
-- Upload page attachment: `0.98.1` (source inspection; no runtime capture yet).
+- Upload page attachment: `0.98.1` (source inspection and runtime capture).
 - Runtime capture: `docmost/docmost:0.98.1`, PostgreSQL 18, Redis 8.
 
 ## List page comments
@@ -157,7 +157,7 @@ Errors:
 - `403`: the user cannot comment on this page.
 - `404`: the page or parent comment does not exist.
 
-## Subir un archivo de página
+## Upload a page file
 
 - **Method and route:** `POST /api/files/upload`
 - **Auth:** authenticated workspace user (`authToken` cookie); the controller is declared
@@ -231,8 +231,20 @@ Verification: `docmost/docmost:0.98.1`, source inspection of
 `apps/server/src/core/attachment/services/attachment.service.ts`,
 `apps/server/src/core/attachment/attachment.utils.ts`,
 `apps/server/src/common/helpers/utils.ts`, `apps/server/src/common/helpers/file.helper.ts` and
-`apps/server/src/integrations/environment/environment.service.ts`. No runtime capture was
-performed for this endpoint.
+`apps/server/src/integrations/environment/environment.service.ts`, plus the runtime capture
+below.
+
+### Runtime capture (0.98.1)
+
+Against `docmost/docmost:0.98.1`, PostgreSQL 18 and Redis 8, an authenticated
+`POST /api/files/upload` with `pageId` sent before `file` returned `200` and a direct
+attachment row (no `{"success":...}` envelope). The observed fields were `id`, `fileName`,
+`fileExt`, `fileSize`, `mimeType`, `pageId`, `spaceId`, `type`, `filePath`, `creatorId`,
+`workspaceId`, `templateId`, `diagramId`, `diagramType`, `diagramVersion`, `aiChatId`,
+`createdAt`, `updatedAt`, `deletedAt` and the absolute `url`. In this capture `fileSize` was
+a JSON number (`3`), not a decimal string. Sending `attachmentId` returned `400 "Existing
+attachments cannot be overwritten"`; omitting `pageId` returned `400 "PageId is required"`.
+The absolute `url` used the configured application URL.
 
 ## Other write endpoints
 
