@@ -30,3 +30,25 @@ func (h *Handler) ListComments(w http.ResponseWriter, r *http.Request) {
 	}
 	writeSuccess(w, http.StatusOK, result)
 }
+
+type replyToCommentRequest struct {
+	Text string `json:"text"`
+}
+
+// ReplyToComment handles POST /bridge/v1/comments/{comment_id}/replies.
+func (h *Handler) ReplyToComment(w http.ResponseWriter, r *http.Request) {
+	var req replyToCommentRequest
+	if err := decodeJSON(w, r, h.maxBody, &req); err != nil {
+		writeError(w, r, err)
+		return
+	}
+	comment, err := h.svc.ReplyToComment(r.Context(), bridge.ReplyToCommentInput{
+		CommentID: r.PathValue("comment_id"),
+		Text:      req.Text,
+	})
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
+	writeSuccess(w, http.StatusCreated, comment)
+}

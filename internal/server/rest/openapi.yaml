@@ -195,6 +195,30 @@ paths:
           $ref: "#/components/responses/Error"
         "422":
           $ref: "#/components/responses/Error"
+  /bridge/v1/comments/{comment_id}/replies:
+    post:
+      summary: Reply to a root comment
+      parameters:
+        - $ref: "#/components/parameters/CommentID"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReplyToCommentRequest"
+      responses:
+        "201":
+          description: Created reply
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CommentEnvelope"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
   /bridge/v1/attachments/{attachment_id}:
     get:
       summary: Download an attachment
@@ -273,6 +297,13 @@ components:
         format: uuid
     PageID:
       name: page_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    CommentID:
+      name: comment_id
       in: path
       required: true
       schema:
@@ -489,6 +520,21 @@ components:
           type: boolean
         data:
           $ref: "#/components/schemas/CommentList"
+    CommentEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/Comment"
+    ReplyToCommentRequest:
+      type: object
+      additionalProperties: false
+      required: [text]
+      properties:
+        text:
+          type: string
+          maxLength: 10000
     SearchResult:
       type: object
       required: [page_id, space_id, title]
