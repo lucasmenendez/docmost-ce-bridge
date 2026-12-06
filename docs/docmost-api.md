@@ -82,8 +82,79 @@ Errors:
 - `404`: the page does not exist, belongs to another workspace, or is deleted.
 - `400/422`: invalid cursor or payload.
 
-## Write endpoints (not implemented by the bridge)
+## Get one comment
 
-`POST /api/comments/create`, `/info`, `/update`, `/delete` exist in the verified range;
-`POST /api/comments/resolve` exists only in `v0.98+`. They are out of scope for the bridge's
-read-only phase. Note that `create` expects `content` as a JSON **string**.
+- **Method and route:** `POST /api/comments/info`
+- **Auth:** authenticated workspace user (`authToken` cookie)
+- **Permission:** the user must be able to view the comment's page (`validateCanView`)
+- **Side effects:** none
+
+Request:
+
+```json
+{"commentId": "0192f0c4-0000-7000-8000-000000000001"}
+```
+
+Response (unwrapped from `{"success":true,"status":200,"data":...}`):
+
+```json
+{
+  "id": "0192f0c4-0000-7000-8000-000000000001",
+  "pageId": "0192f0c4-0000-7000-8000-000000000000",
+  "spaceId": "0192f0c4-0000-7000-8000-000000000002",
+  "parentCommentId": null,
+  "type": "page",
+  "content": {"type": "doc", "content": []},
+  "selection": null,
+  "creator": {"id": "0192f0c4-0000-7000-8000-000000000003", "name": "Ada", "avatarUrl": null},
+  "resolvedAt": null,
+  "resolvedBy": null,
+  "createdAt": "2026-12-06T20:00:00.000Z",
+  "editedAt": null
+}
+```
+
+A missing comment returns `404`.
+
+## Create a comment or reply
+
+- **Method and route:** `POST /api/comments/create`
+- **Auth:** authenticated workspace user (`authToken` cookie)
+- **Permission:** `validateCanComment` (editors, or viewers when the space enables
+  `allowViewerComments`)
+- **Side effects:** creates the comment, notifies watchers and mentioned users, and emits a
+  realtime event
+- **Author:** the authenticated upstream account, not the end user or the agent
+
+Request:
+
+```json
+{
+  "pageId": "0192f0c4-0000-7000-8000-000000000000",
+  "parentCommentId": "0192f0c4-0000-7000-8000-000000000001",
+  "type": "page",
+  "content": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Hello\"}]}]}"
+}
+```
+
+Field notes:
+
+- `content` is a ProseMirror document as a JSON **string**, not an object. The DTO uses
+  `@IsJSON` and the service calls `JSON.parse`.
+- `type` is optional and defaults to `page`.
+- `parentCommentId` is optional. It must reference a **root** comment on the same page;
+  replies are one level deep and `You cannot reply to a reply` is returned with `400`.
+- For inline comments the create accepts `selection` and an optional `yjsSelection`. Without
+  `yjsSelection` the comment is stored but the editor cannot anchor the inline highlight.
+- The response is the created comment, including `creator` and `resolvedBy`.
+
+Errors:
+
+- `400/422`: invalid payload, parent from another page, or a parent that is a reply.
+- `403`: the user cannot comment on this page.
+- `404`: the page or parent comment does not exist.
+
+## Other write endpoints
+
+`/update` and `/delete` exist in the verified range but are out of scope for the bridge.
+`POST /api/comments/resolve` exists only in `v0.98+`; it is also out of scope.
