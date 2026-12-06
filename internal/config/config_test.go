@@ -39,6 +39,32 @@ func TestLoadSimpleToken(t *testing.T) {
 	}
 }
 
+func TestLoadMaxAttachmentBytes(t *testing.T) {
+	cfg, err := LoadFrom(env(baseEnv()))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.MaxAttachmentBytes != DefaultMaxAttachmentBytes {
+		t.Fatalf("max attachment bytes = %d, want %d", cfg.MaxAttachmentBytes, DefaultMaxAttachmentBytes)
+	}
+
+	e := baseEnv()
+	e["BRIDGE_MAX_ATTACHMENT_BYTES"] = "4096"
+	cfg, err = LoadFrom(env(e))
+	if err != nil {
+		t.Fatalf("LoadFrom: %v", err)
+	}
+	if cfg.MaxAttachmentBytes != 4096 {
+		t.Fatalf("max attachment bytes = %d, want 4096", cfg.MaxAttachmentBytes)
+	}
+
+	e = baseEnv()
+	e["BRIDGE_MAX_ATTACHMENT_BYTES"] = "0"
+	if _, err := LoadFrom(env(e)); err == nil {
+		t.Fatal("expected error for non-positive attachment limit")
+	}
+}
+
 func TestLoadReadOnlyToken(t *testing.T) {
 	e := baseEnv()
 	e["BRIDGE_READ_ONLY"] = "true"

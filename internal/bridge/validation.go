@@ -114,6 +114,22 @@ func (s *Service) searchSize(limit int) (int, error) {
 	return limit, nil
 }
 
+func validateCursor(cursor string) (string, error) {
+	cursor = strings.TrimSpace(cursor)
+	if cursor == "" {
+		return "", nil
+	}
+	if len(cursor) > 2048 {
+		return "", validationError("cursor must be at most 2048 bytes")
+	}
+	for _, r := range cursor {
+		if unicode.IsControl(r) {
+			return "", validationError("cursor must not contain control characters")
+		}
+	}
+	return cursor, nil
+}
+
 func (s *Service) offset(offset int) (int, error) {
 	if offset < 0 {
 		return 0, validationError("offset must not be negative")

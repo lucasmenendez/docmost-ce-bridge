@@ -94,6 +94,21 @@ func withMessage(base *bridge.Error, msg string) *bridge.Error {
 	return &clone
 }
 
+func queryBool(r *http.Request, key string, def bool) (bool, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(key))
+	if raw == "" {
+		return def, nil
+	}
+	switch strings.ToLower(raw) {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, withMessage(bridge.ErrValidation, key+" must be true or false.")
+	}
+}
+
 func queryInt(r *http.Request, key string, def int) (int, error) {
 	raw := strings.TrimSpace(r.URL.Query().Get(key))
 	if raw == "" {

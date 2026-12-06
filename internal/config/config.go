@@ -18,14 +18,15 @@ import (
 
 // Default values for optional settings.
 const (
-	DefaultListenAddr      = ":8000"
-	DefaultDocmostTimeout  = 30 * time.Second
-	DefaultMaxBodySize     = 2 << 20  // 2 MiB
-	DefaultMaxResponseSize = 16 << 20 // 16 MiB
-	DefaultRateLimit       = 120
-	DefaultRateBurst       = 20
-	DefaultMaxConcurrent   = 16
-	DefaultShutdownTimeout = 15 * time.Second
+	DefaultListenAddr         = ":8000"
+	DefaultDocmostTimeout     = 30 * time.Second
+	DefaultMaxBodySize        = 2 << 20  // 2 MiB
+	DefaultMaxResponseSize    = 16 << 20 // 16 MiB
+	DefaultMaxAttachmentBytes = 16 << 20 // 16 MiB
+	DefaultRateLimit          = 120
+	DefaultRateBurst          = 20
+	DefaultMaxConcurrent      = 16
+	DefaultShutdownTimeout    = 15 * time.Second
 )
 
 var knownScopes = map[string]struct{}{
@@ -50,30 +51,31 @@ type Token struct {
 
 // Config is the fully validated bridge configuration.
 type Config struct {
-	DocmostURL        string
-	DocmostPublicURL  string
-	DocmostEmail      string
-	DocmostPassword   string
-	DocmostCAFile     string
-	DocmostTimeout    time.Duration
-	ListenAddr        string
-	PublicURL         string
-	AllowedHosts      []string
-	AllowedOrigins    []string
-	AllowedSpaces     []string
-	ReadOnly          bool
-	EnableREST        bool
-	EnableMCP         bool
-	EnableSpaceCreate bool
-	EnableDestructive bool
-	MaxBodySize       int64
-	MaxResponseSize   int64
-	RateLimit         int
-	RateBurst         int
-	MaxConcurrent     int
-	LogLevel          string
-	LogFormat         string
-	ShutdownTimeout   time.Duration
+	DocmostURL         string
+	DocmostPublicURL   string
+	DocmostEmail       string
+	DocmostPassword    string
+	DocmostCAFile      string
+	DocmostTimeout     time.Duration
+	ListenAddr         string
+	PublicURL          string
+	AllowedHosts       []string
+	AllowedOrigins     []string
+	AllowedSpaces      []string
+	ReadOnly           bool
+	EnableREST         bool
+	EnableMCP          bool
+	EnableSpaceCreate  bool
+	EnableDestructive  bool
+	MaxBodySize        int64
+	MaxResponseSize    int64
+	MaxAttachmentBytes int64
+	RateLimit          int
+	RateBurst          int
+	MaxConcurrent      int
+	LogLevel           string
+	LogFormat          string
+	ShutdownTimeout    time.Duration
 
 	// Tokens are the credentials accepted by the bridge.
 	Tokens []Token
@@ -117,6 +119,9 @@ func LoadFrom(getenv func(string) string) (*Config, error) {
 	}
 	if cfg.MaxResponseSize, err = int64Value(get("BRIDGE_MAX_RESPONSE_SIZE", strconv.FormatInt(DefaultMaxResponseSize, 10))); err != nil {
 		return nil, fmt.Errorf("BRIDGE_MAX_RESPONSE_SIZE: %w", err)
+	}
+	if cfg.MaxAttachmentBytes, err = int64Value(get("BRIDGE_MAX_ATTACHMENT_BYTES", strconv.FormatInt(DefaultMaxAttachmentBytes, 10))); err != nil {
+		return nil, fmt.Errorf("BRIDGE_MAX_ATTACHMENT_BYTES: %w", err)
 	}
 	if cfg.RateLimit, err = intValue(get("BRIDGE_RATE_LIMIT", strconv.Itoa(DefaultRateLimit))); err != nil {
 		return nil, fmt.Errorf("BRIDGE_RATE_LIMIT: %w", err)
@@ -244,8 +249,8 @@ func (c *Config) validate() error {
 	if !c.EnableREST && !c.EnableMCP {
 		return errors.New("at least one of BRIDGE_ENABLE_REST or BRIDGE_ENABLE_MCP must be true")
 	}
-	if c.MaxBodySize <= 0 || c.MaxResponseSize <= 0 {
-		return errors.New("body and response size limits must be positive")
+	if c.MaxBodySize <= 0 || c.MaxResponseSize <= 0 || c.MaxAttachmentBytes <= 0 {
+		return errors.New("body, response and attachment size limits must be positive")
 	}
 	if c.RateLimit <= 0 || c.RateBurst <= 0 || c.MaxConcurrent <= 0 {
 		return errors.New("rate and concurrency limits must be positive")

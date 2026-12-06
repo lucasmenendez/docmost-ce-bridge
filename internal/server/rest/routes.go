@@ -49,6 +49,8 @@ func Register(mux *http.ServeMux, h *Handler) {
 	mux.HandleFunc("GET /bridge/v1/pages", h.ListPages)
 	mux.HandleFunc("GET /bridge/v1/pages/{page_id}", h.GetPage)
 	mux.HandleFunc("GET /bridge/v1/pages/{page_id}/children", h.ListChildPages)
+	mux.HandleFunc("GET /bridge/v1/pages/{page_id}/attachments", h.ListAttachments)
+	mux.HandleFunc("GET /bridge/v1/attachments/{attachment_id}", h.GetAttachment)
 	mux.HandleFunc("POST /bridge/v1/pages", h.CreatePage)
 	mux.HandleFunc("PATCH /bridge/v1/pages/{page_id}", h.UpdatePage)
 	mux.HandleFunc("GET /bridge/v1/search", h.Search)

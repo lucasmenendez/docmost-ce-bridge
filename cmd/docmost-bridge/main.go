@@ -84,9 +84,10 @@ func serve(args []string) error {
 	}
 
 	svc := bridge.New(client, bridge.Options{
-		ReadOnly:          cfg.ReadOnly,
-		EnableSpaceCreate: cfg.EnableSpaceCreate,
-		EnableDestructive: cfg.EnableDestructive,
+		ReadOnly:           cfg.ReadOnly,
+		EnableSpaceCreate:  cfg.EnableSpaceCreate,
+		EnableDestructive:  cfg.EnableDestructive,
+		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
 	}, logger)
 
 	info := version.Get()

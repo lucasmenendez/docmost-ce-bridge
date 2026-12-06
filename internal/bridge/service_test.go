@@ -16,18 +16,24 @@ const (
 )
 
 type fakeClient struct {
-	spaces      docmost.SpaceList
-	space       docmost.Space
-	pages       docmost.PageList
-	page        docmost.PageContent
-	created     docmost.Page
-	updated     docmost.Page
-	search      docmost.SearchResults
-	err         error
-	listParams  docmost.ListPagesParams
-	searchParam docmost.SearchParams
-	createCalls int
-	updateCalls int
+	spaces               docmost.SpaceList
+	space                docmost.Space
+	pages                docmost.PageList
+	page                 docmost.PageContent
+	created              docmost.Page
+	updated              docmost.Page
+	search               docmost.SearchResults
+	attachments          docmost.AttachmentList
+	attachment           docmost.Attachment
+	attachmentFile       docmost.AttachmentFile
+	err                  error
+	listParams           docmost.ListPagesParams
+	searchParam          docmost.SearchParams
+	attachmentListParams docmost.ListPageAttachmentsParams
+	attachmentInfoID     string
+	downloadParams       docmost.DownloadAttachmentParams
+	createCalls          int
+	updateCalls          int
 }
 
 func (f *fakeClient) Health(context.Context) error { return f.err }
@@ -65,6 +71,21 @@ func (f *fakeClient) CreatePage(_ context.Context, p docmost.CreatePageParams) (
 func (f *fakeClient) UpdatePage(_ context.Context, p docmost.UpdatePageParams) (docmost.Page, error) {
 	f.updateCalls++
 	return f.updated, f.err
+}
+
+func (f *fakeClient) ListPageAttachments(_ context.Context, p docmost.ListPageAttachmentsParams) (docmost.AttachmentList, error) {
+	f.attachmentListParams = p
+	return f.attachments, f.err
+}
+
+func (f *fakeClient) GetAttachmentInfo(_ context.Context, id string) (docmost.Attachment, error) {
+	f.attachmentInfoID = id
+	return f.attachment, f.err
+}
+
+func (f *fakeClient) DownloadAttachment(_ context.Context, p docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
+	f.downloadParams = p
+	return f.attachmentFile, f.err
 }
 
 func ctxWith(p Principal) context.Context {

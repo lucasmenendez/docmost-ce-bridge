@@ -58,9 +58,15 @@ func (h *Handler) ListChildPages(w http.ResponseWriter, r *http.Request) {
 
 // GetPage handles GET /bridge/v1/pages/{page_id}.
 func (h *Handler) GetPage(w http.ResponseWriter, r *http.Request) {
+	includeAttachments, err := queryBool(r, "include_attachments", false)
+	if err != nil {
+		writeError(w, r, err)
+		return
+	}
 	result, err := h.svc.GetPage(r.Context(), bridge.GetPageInput{
-		PageID: r.PathValue("page_id"),
-		Format: bridge.ContentFormat(r.URL.Query().Get("format")),
+		PageID:             r.PathValue("page_id"),
+		Format:             bridge.ContentFormat(r.URL.Query().Get("format")),
+		IncludeAttachments: includeAttachments,
 	})
 	if err != nil {
 		writeError(w, r, err)

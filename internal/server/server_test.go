@@ -23,9 +23,12 @@ const (
 )
 
 type fakeClient struct {
-	spaces docmost.SpaceList
-	page   docmost.PageContent
-	err    error
+	spaces         docmost.SpaceList
+	page           docmost.PageContent
+	attachments    docmost.AttachmentList
+	attachment     docmost.Attachment
+	attachmentFile docmost.AttachmentFile
+	err            error
 }
 
 func (f *fakeClient) Health(context.Context) error { return f.err }
@@ -49,6 +52,15 @@ func (f *fakeClient) CreatePage(context.Context, docmost.CreatePageParams) (docm
 }
 func (f *fakeClient) UpdatePage(context.Context, docmost.UpdatePageParams) (docmost.Page, error) {
 	return docmost.Page{ID: testPage, SpaceID: testSpace, Title: "Updated"}, f.err
+}
+func (f *fakeClient) ListPageAttachments(context.Context, docmost.ListPageAttachmentsParams) (docmost.AttachmentList, error) {
+	return f.attachments, f.err
+}
+func (f *fakeClient) GetAttachmentInfo(context.Context, string) (docmost.Attachment, error) {
+	return f.attachment, f.err
+}
+func (f *fakeClient) DownloadAttachment(context.Context, docmost.DownloadAttachmentParams) (docmost.AttachmentFile, error) {
+	return f.attachmentFile, f.err
 }
 
 func newTestServer(t *testing.T) (*httptest.Server, *fakeClient) {
@@ -207,5 +219,123 @@ func TestUnknownEndpointIsJSON(t *testing.T) {
 	}
 	if ct := resp.Header.Get("Content-Type"); !strings.Contains(ct, "application/json") {
 		t.Fatalf("content-type = %q", ct)
+	}
+}
+
+const testAttachment = "01a24bfd-23ec-779e-b446-effe52043372"
+
+func ptr(value string) *string { return &value }
+
+func TestListAttachments(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.attachments = docmost.AttachmentList{
+		Items: []docmost.Attachment{{
+			ID:       testAttachment,
+			FileName: "shot.png",
+			PageID:   ptr(testPage),
+			SpaceID:  ptr(testSpace),
+			MIMEType: ptr("image/png"),
+		}},
+		NextCursor: "next",
+	}
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/"+testPage+"/attachments", "", testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "shot.png") || !strings.Contains(string(body), `"next_cursor":"next"`) {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestGetAttachment(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.attachment = docmost.Attachment{
+		ID:       testAttachment,
+		FileName: "shot.png",
+		PageID:   ptr(testPage),
+		SpaceID:  ptr(testSpace),
+		MIMEType: ptr("image/png"),
+	}
+	fake.attachmentFile = docmost.AttachmentFile{Data: []byte("png")}
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/attachments/"+testAttachment, "", testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Content-Type"); got != "image/png" {
+		t.Fatalf("content-type = %q", got)
+	}
+	if got := resp.Header.Get("Content-Disposition"); !strings.HasPrefix(got, "inline") {
+		t.Fatalf("content-disposition = %q", got)
+	}
+	if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("nosniff = %q", got)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "png" {
+		t.Fatalf("body = %q", body)
+	}
+}
+
+func TestGetAttachmentUnsupportedMIME(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.attachment = docmost.Attachment{
+		ID:       testAttachment,
+		FileName: "run.js",
+		PageID:   ptr(testPage),
+		SpaceID:  ptr(testSpace),
+		MIMEType: ptr("application/javascript"),
+	}
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/attachments/"+testAttachment, "", testToken)
+	if resp.StatusCode != http.StatusUnsupportedMediaType {
+		t.Fatalf("status = %d, want 415", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), "unsupported_media_type") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestGetAttachmentInvalidUUID(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/attachments/not-a-uuid", "", testToken)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", resp.StatusCode)
+	}
+}
+
+func TestGetAttachmentTooLarge(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.err = docmost.ErrTooLarge
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/attachments/"+testAttachment, "", testToken)
+	if resp.StatusCode != http.StatusRequestEntityTooLarge {
+		t.Fatalf("status = %d, want 413", resp.StatusCode)
+	}
+}
+
+func TestGetPageIncludeAttachments(t *testing.T) {
+	ts, fake := newTestServer(t)
+	fake.attachments = docmost.AttachmentList{Items: []docmost.Attachment{{
+		ID:       testAttachment,
+		FileName: "shot.png",
+		PageID:   ptr(testPage),
+		SpaceID:  ptr(testSpace),
+		MIMEType: ptr("image/png"),
+	}}}
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/"+testPage+"?include_attachments=true", "", testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200", resp.StatusCode)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !strings.Contains(string(body), `"attachments"`) || !strings.Contains(string(body), "shot.png") {
+		t.Fatalf("body = %s", body)
+	}
+}
+
+func TestInvalidIncludeAttachments(t *testing.T) {
+	ts, _ := newTestServer(t)
+	resp := request(t, ts, http.MethodGet, "/bridge/v1/pages/"+testPage+"?include_attachments=maybe", "", testToken)
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want 422", resp.StatusCode)
 	}
 }
