@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -909,6 +910,150 @@ func TestMCPAttachFileAnnotationsAndDescription(t *testing.T) {
 		if !strings.Contains(description, want) {
 			t.Fatalf("description does not mention %q: %s", want, tool.Description)
 		}
+	}
+}
+
+// blockingMCPUploadClient holds UploadAttachment calls open until release is
+// closed, so concurrent attach_file calls can be observed.
+type blockingMCPUploadClient struct {
+	bridge.DocmostClient
+	started chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	uploads int
+}
+
+func (f *blockingMCPUploadClient) GetPage(context.Context, docmost.GetPageParams) (docmost.PageContent, error) {
+	canEdit := true
+	return docmost.PageContent{
+		Page:    docmost.Page{ID: testPage, SpaceID: testSpace, Title: "Doc", CanEdit: &canEdit},
+		Content: []byte(`"# Doc"`),
+	}, nil
+}
+
+func (f *blockingMCPUploadClient) UploadAttachment(ctx context.Context, p docmost.UploadAttachmentParams) (docmost.Attachment, error) {
+	f.mu.Lock()
+	f.uploads++
+	f.mu.Unlock()
+
+	f.started <- struct{}{}
+	select {
+	case <-f.release:
+	case <-ctx.Done():
+		return docmost.Attachment{}, ctx.Err()
+	}
+
+	size := docmost.FileSize(len(p.Data))
+	return docmost.Attachment{
+		ID:       attachTestAttachmentID,
+		FileName: p.FileName,
+		PageID:   testStringPtr(testPage),
+		SpaceID:  testStringPtr(testSpace),
+		MIMEType: testStringPtr("image/png"),
+		FileSize: &size,
+	}, nil
+}
+
+func (f *blockingMCPUploadClient) uploadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.uploads
+}
+
+func TestMCPAttachFileSharedUploadLimit(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	fake := &blockingMCPUploadClient{
+		started: make(chan struct{}, 5),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(fake.release) }) }
+	defer release()
+
+	svc := bridge.New(fake, bridge.Options{}, logger)
+	session := connectAttachSession(t, svc, Options{MaxBodySize: 1 << 20})
+
+	data := []byte("\x89PNG\r\n\x1a\nsmall png")
+	args := map[string]any{
+		"page_id":        testPage,
+		"file_name":      "shot.png",
+		"content_base64": base64.StdEncoding.EncodeToString(data),
+	}
+
+	type outcome struct {
+		result *mcp.CallToolResult
+		err    error
+	}
+	results := make(chan outcome, 5)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	for range 5 {
+		go func() {
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "attach_file", Arguments: args})
+			results <- outcome{result: result, err: err}
+		}()
+	}
+
+	for i := range 4 {
+		select {
+		case <-fake.started:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("upload %d did not start", i)
+		}
+	}
+	if got := fake.uploadCount(); got != 4 {
+		t.Fatalf("uploads in flight = %d, want 4", got)
+	}
+
+	// The fifth call returns server_busy while the other four are blocked.
+	var busy outcome
+	select {
+	case busy = <-results:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no call returned while four uploads were blocked")
+	}
+	if busy.err != nil {
+		t.Fatalf("busy call transport error: %v", busy.err)
+	}
+	if busy.result == nil || !busy.result.IsError {
+		t.Fatalf("expected a tool error, got %+v", busy.result)
+	}
+	if !toolResultHasText(busy.result, "server_busy") {
+		t.Fatalf("error text %+v does not mention server_busy", busy.result.Content)
+	}
+	if got := fake.uploadCount(); got != 4 {
+		t.Fatalf("uploads after busy = %d, want 4", got)
+	}
+
+	release()
+	successes := 0
+	for range 4 {
+		select {
+		case out := <-results:
+			if out.err != nil {
+				t.Fatalf("upload transport error: %v", out.err)
+			}
+			if out.result.IsError {
+				t.Fatalf("unexpected tool error: %+v", out.result.Content)
+			}
+			successes++
+		case <-time.After(10 * time.Second):
+			t.Fatalf("only %d uploads finished after release", successes)
+		}
+	}
+	if successes != 4 {
+		t.Fatalf("successes = %d, want 4", successes)
+	}
+	if got := fake.uploadCount(); got != 4 {
+		t.Fatalf("total uploads = %d, want 4", got)
+	}
+}
+
+func TestToolErrorMapsServerBusy(t *testing.T) {
+	err := toolError(bridge.ErrServerBusy)
+	if err == nil || !strings.Contains(err.Error(), "server_busy") {
+		t.Fatalf("toolError(ErrServerBusy) = %v, want a server_busy error", err)
 	}
 }
 
