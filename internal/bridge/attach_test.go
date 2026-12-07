@@ -293,6 +293,9 @@ func TestAttachFileReturnsMetadataAndMarkdown(t *testing.T) {
 	if up.Attachment.FileName != "my file #1.png" || up.Attachment.ID != uploadAttachmentID {
 		t.Fatalf("attachment = %+v", up.Attachment)
 	}
+	if up.Attachment.SpaceID != spaceA {
+		t.Fatalf("attachment space_id = %q, want %q", up.Attachment.SpaceID, spaceA)
+	}
 	if f.uploadParams.PageID != pageA || f.uploadParams.FileName != "my file #1.png" {
 		t.Fatalf("upload params = %+v", f.uploadParams)
 	}
@@ -420,6 +423,10 @@ func TestAttachFileRejectsUpstreamMismatch(t *testing.T) {
 		{"missing file name", func(a *docmost.Attachment) { a.FileName = "" }},
 		{"other page", func(a *docmost.Attachment) { a.PageID = &otherPage }},
 		{"missing page", func(a *docmost.Attachment) { a.PageID = nil }},
+		{"other space", func(a *docmost.Attachment) {
+			otherSpace := spaceB
+			a.SpaceID = &otherSpace
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -536,6 +543,20 @@ func TestAttachFileSharedUploadLimit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("AttachFile err = %v, want nil", err)
 		}
+	}
+}
+
+func TestAttachFileFillsMissingSpace(t *testing.T) {
+	f := attachFake("report.txt")
+	f.uploaded.SpaceID = nil
+	svc := New(f, Options{}, nil)
+
+	up, err := svc.AttachFile(ctxWith(writePrincipal()), attachInput("report.txt"))
+	if err != nil {
+		t.Fatalf("AttachFile: %v", err)
+	}
+	if up.Attachment.SpaceID != spaceA {
+		t.Fatalf("attachment space_id = %q, want %q", up.Attachment.SpaceID, spaceA)
 	}
 }
 

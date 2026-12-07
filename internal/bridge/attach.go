@@ -114,6 +114,15 @@ func (s *Service) AttachFile(ctx context.Context, in AttachFileInput) (Attachmen
 	if att.ID == "" || att.FileName == "" || att.PageID == nil || *att.PageID != in.PageID {
 		return AttachmentUpload{}, ErrUpstream
 	}
+	// The attachment must belong to the page's real space. Fill a missing space
+	// from the page; reject a mismatch instead of publishing inconsistent
+	// metadata.
+	if att.SpaceID == nil {
+		spaceID := page.SpaceID
+		att.SpaceID = &spaceID
+	} else if *att.SpaceID != page.SpaceID {
+		return AttachmentUpload{}, ErrUpstream
+	}
 
 	// Prefer the media type Docmost stored; fall back to the extension-derived
 	// type when the upstream response omits or carries an unparseable one.
