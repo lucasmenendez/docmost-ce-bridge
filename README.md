@@ -198,6 +198,12 @@ idempotent. After a timeout (`operation_outcome_unknown`), list the page
 attachments and compare `file_name`, `size` and the locally computed SHA-256 with
 the returned `sha256` before retrying.
 
+Uploads are limited to four in flight, shared by REST and MCP; a fifth returns
+503 `server_busy`. HTML and SVG are allowed. Docmost 0.98.1 serves any extension
+outside its inline list (jpg, png, jpeg, pdf, mp4, mov, mp3, wav, ogg, m4a, webm)
+with `Content-Disposition: attachment`; the bridge does not control those
+headers.
+
 The upload response already contains the Markdown to embed. A two-step insert
 reads it and appends it to the page:
 

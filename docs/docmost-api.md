@@ -234,6 +234,22 @@ Verification: `docmost/docmost:0.98.1`, source inspection of
 `apps/server/src/integrations/environment/environment.service.ts`, plus the runtime capture
 below.
 
+### Serving (0.98.1)
+
+Docmost serves only the extensions in its inline list — `jpg`, `png`, `jpeg`, `pdf`, `mp4`,
+`mov`, `mp3`, `wav`, `ogg`, `m4a`, `webm` — inline. Every other extension, including HTML and
+SVG, is sent by `sendFileResponse` in
+`apps/server/src/core/attachment/attachment.controller.ts` with
+`Content-Disposition: attachment`, so browsers download it instead of rendering it. HTML and
+SVG are allowed for upload by the bridge; the bridge does not control Docmost's response
+headers. The bridge's own `GET /bridge/v1/attachments/{id}` response carries its own headers
+and CSP.
+
+Verification: source inspection of
+`apps/server/src/core/attachment/attachment.constants.ts` and
+`apps/server/src/core/attachment/attachment.controller.ts` (`sendFileResponse`);
+source-verified, runtime header capture not performed.
+
 ### Runtime capture (0.98.1)
 
 Against `docmost/docmost:0.98.1`, PostgreSQL 18 and Redis 8, an authenticated
