@@ -27,12 +27,12 @@ type Options struct {
 
 // Handler implements the REST endpoints.
 type Handler struct {
-	svc       *bridge.Service
-	maxBody   int64
-	maxUpload int64
-	uploadSem chan struct{}
-	version   version.Info
-	features  Features
+	svc           *bridge.Service
+	maxBody       int64
+	maxUpload     int64
+	uploadBodySem chan struct{}
+	version       version.Info
+	features      Features
 }
 
 // NewHandler builds a REST handler.
@@ -45,12 +45,12 @@ func NewHandler(svc *bridge.Service, opts Options) *Handler {
 		maxUpload = defaultMaxUploadBytes
 	}
 	return &Handler{
-		svc:       svc,
-		maxBody:   opts.MaxBodySize,
-		maxUpload: maxUpload,
-		uploadSem: make(chan struct{}, uploadConcurrency),
-		version:   opts.Version,
-		features:  opts.Features,
+		svc:           svc,
+		maxBody:       opts.MaxBodySize,
+		maxUpload:     maxUpload,
+		uploadBodySem: make(chan struct{}, uploadBodyConcurrency),
+		version:       opts.Version,
+		features:      opts.Features,
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/lucasmenendez/docmost-ce-bridge/internal/bridge"
@@ -537,12 +538,12 @@ func TestUploadAttachmentBusy(t *testing.T) {
 	h := newUploadHandler(t, 1<<20, fake)
 	principal := writerPrincipal()
 
-	for range uploadConcurrency {
-		h.uploadSem <- struct{}{}
+	for range uploadBodyConcurrency {
+		h.uploadBodySem <- struct{}{}
 	}
 	t.Cleanup(func() {
-		for range uploadConcurrency {
-			<-h.uploadSem
+		for range uploadBodyConcurrency {
+			<-h.uploadBodySem
 		}
 	})
 
@@ -557,6 +558,53 @@ func TestUploadAttachmentBusy(t *testing.T) {
 	got := decodeUploadResponse(t, rec)
 	if got.Error.Code != "server_busy" {
 		t.Fatalf("error code = %q, want server_busy", got.Error.Code)
+	}
+	if fake.getPageCalls != 0 || fake.uploadCalls != 0 {
+		t.Fatalf("upstream calls = get %d upload %d, want none", fake.getPageCalls, fake.uploadCalls)
+	}
+}
+
+type countingReader struct {
+	r     io.Reader
+	reads atomic.Int32
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	c.reads.Add(1)
+	return c.r.Read(p)
+}
+
+func TestUploadAttachmentBodyLimitDoesNotRead(t *testing.T) {
+	fake := &uploadFakeClient{page: uploadPageFixture()}
+	h := newUploadHandler(t, 1<<20, fake)
+	principal := writerPrincipal()
+
+	contentType, body := buildMultipart(t, formField{name: "file", filename: "notes.txt", value: "hello", file: true})
+	cr := &countingReader{r: bytes.NewReader(body)}
+	req := newUploadRequest(t, &principal, contentType, cr)
+	req.ContentLength = int64(len(body))
+
+	for range uploadBodyConcurrency {
+		h.uploadBodySem <- struct{}{}
+	}
+	t.Cleanup(func() {
+		for range uploadBodyConcurrency {
+			<-h.uploadBodySem
+		}
+	})
+
+	rec := httptest.NewRecorder()
+	h.UploadAttachment(rec, req)
+
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503; body = %s", rec.Code, rec.Body.String())
+	}
+	got := decodeUploadResponse(t, rec)
+	if got.Error.Code != "server_busy" {
+		t.Fatalf("error code = %q, want server_busy", got.Error.Code)
+	}
+	if n := cr.reads.Load(); n != 0 {
+		t.Fatalf("body reads = %d, want 0", n)
 	}
 	if fake.getPageCalls != 0 || fake.uploadCalls != 0 {
 		t.Fatalf("upstream calls = get %d upload %d, want none", fake.getPageCalls, fake.uploadCalls)

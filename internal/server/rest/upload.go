@@ -18,8 +18,10 @@ const (
 	uploadRequestBodySlack int64 = 1 << 20
 	// maxUploadFieldBytes bounds every non-file part.
 	maxUploadFieldBytes int64 = 8 << 10
-	// uploadConcurrency limits simultaneous in-flight uploads.
-	uploadConcurrency = 4
+	// uploadBodyConcurrency bounds how many multipart bodies are buffered at
+	// once (memory). Upstream writes have a separate shared limit in the
+	// service, also used by MCP.
+	uploadBodyConcurrency = 4
 )
 
 var errUploadFieldTooLarge = errors.New("upload form field too large")
@@ -38,9 +40,11 @@ func (h *Handler) UploadAttachment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A slot here bounds buffered multipart memory; the service separately
+	// bounds upstream upload writes, shared with MCP.
 	select {
-	case h.uploadSem <- struct{}{}:
-		defer func() { <-h.uploadSem }()
+	case h.uploadBodySem <- struct{}{}:
+		defer func() { <-h.uploadBodySem }()
 	default:
 		writeError(w, r, bridge.ErrServerBusy)
 		return
