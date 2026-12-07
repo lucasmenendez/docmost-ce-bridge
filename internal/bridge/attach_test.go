@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/lucasmenendez/docmost-ce-bridge/internal/docmost"
 )
@@ -428,6 +430,112 @@ func TestAttachFileRejectsUpstreamMismatch(t *testing.T) {
 				t.Fatalf("err = %v, want ErrUpstream", err)
 			}
 		})
+	}
+}
+
+// blockingUploadClient holds UploadAttachment calls open until release is
+// closed, so the shared upload limit can be exercised deterministically.
+type blockingUploadClient struct {
+	DocmostClient
+	started chan struct{}
+	release chan struct{}
+	mu      sync.Mutex
+	uploads int
+}
+
+func (f *blockingUploadClient) GetPage(context.Context, docmost.GetPageParams) (docmost.PageContent, error) {
+	return docmost.PageContent{
+		Page:    docmost.Page{ID: pageA, SpaceID: spaceA, Title: "Doc", CanEdit: boolPtr(true)},
+		Content: []byte(`"# Doc"`),
+	}, nil
+}
+
+func (f *blockingUploadClient) UploadAttachment(ctx context.Context, p docmost.UploadAttachmentParams) (docmost.Attachment, error) {
+	f.mu.Lock()
+	f.uploads++
+	f.mu.Unlock()
+
+	f.started <- struct{}{}
+	select {
+	case <-f.release:
+	case <-ctx.Done():
+		return docmost.Attachment{}, ctx.Err()
+	}
+
+	pageID := pageA
+	spaceID := spaceA
+	return docmost.Attachment{
+		ID:       uploadAttachmentID,
+		FileName: p.FileName,
+		PageID:   &pageID,
+		SpaceID:  &spaceID,
+	}, nil
+}
+
+func (f *blockingUploadClient) uploadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.uploads
+}
+
+func TestAttachFileSharedUploadLimit(t *testing.T) {
+	f := &blockingUploadClient{
+		started: make(chan struct{}, maxConcurrentUploads+1),
+		release: make(chan struct{}),
+	}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(f.release) }) }
+	defer release()
+
+	svc := New(f, Options{}, nil)
+	ctx := ctxWith(writePrincipal())
+
+	var wg sync.WaitGroup
+	errs := make(chan error, maxConcurrentUploads)
+	for range maxConcurrentUploads {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := svc.AttachFile(ctx, attachInput("report.txt"))
+			errs <- err
+		}()
+	}
+
+	for i := range maxConcurrentUploads {
+		select {
+		case <-f.started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("upload %d did not start", i)
+		}
+	}
+	if got := f.uploadCount(); got != maxConcurrentUploads {
+		t.Fatalf("uploads in flight = %d, want %d", got, maxConcurrentUploads)
+	}
+
+	// A fifth call fails fast without reaching the upstream upload.
+	if _, err := svc.AttachFile(ctx, attachInput("report.txt")); !errors.Is(err, ErrServerBusy) {
+		t.Fatalf("fifth AttachFile err = %v, want ErrServerBusy", err)
+	}
+	if got := f.uploadCount(); got != maxConcurrentUploads {
+		t.Fatalf("uploads after busy = %d, want %d", got, maxConcurrentUploads)
+	}
+
+	release()
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("AttachFile calls did not finish after release")
+	}
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("AttachFile err = %v, want nil", err)
+		}
 	}
 }
 

@@ -30,6 +30,10 @@ type DocmostClient interface {
 const (
 	defaultMaxAttachmentBytes int64 = 16 << 20
 	defaultMaxUploadBytes     int64 = 16 << 20
+
+	// maxConcurrentUploads bounds simultaneous upstream uploads, shared by the
+	// REST and MCP transports.
+	maxConcurrentUploads = 4
 )
 
 // Limits bounds request sizes and pagination.
@@ -75,6 +79,8 @@ type Service struct {
 	client DocmostClient
 	opts   Options
 	logger *slog.Logger
+	// uploadSem bounds upstream upload writes across REST and MCP.
+	uploadSem chan struct{}
 }
 
 // New builds the application service.
@@ -91,7 +97,12 @@ func New(client DocmostClient, opts Options, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &Service{client: client, opts: opts, logger: logger}
+	return &Service{
+		client:    client,
+		opts:      opts,
+		logger:    logger,
+		uploadSem: make(chan struct{}, maxConcurrentUploads),
+	}
 }
 
 func (s *Service) limits() Limits { return s.opts.Limits }

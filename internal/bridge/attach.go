@@ -94,6 +94,15 @@ func (s *Service) AttachFile(ctx context.Context, in AttachFileInput) (Attachmen
 		return AttachmentUpload{}, ErrForbidden
 	}
 
+	// The shared limit bounds upstream upload writes across REST and MCP. A
+	// fifth concurrent call fails fast instead of queueing.
+	select {
+	case s.uploadSem <- struct{}{}:
+		defer func() { <-s.uploadSem }()
+	default:
+		return AttachmentUpload{}, ErrServerBusy
+	}
+
 	att, err := s.client.UploadAttachment(ctx, docmost.UploadAttachmentParams{
 		PageID:   in.PageID,
 		FileName: fileName,
