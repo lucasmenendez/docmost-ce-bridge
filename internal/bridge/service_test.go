@@ -32,12 +32,16 @@ type fakeClient struct {
 	commentErr           error
 	getCommentErr        error
 	createCommentErr     error
+	uploadErr            error
 	err                  error
 	listParams           docmost.ListPagesParams
 	searchParam          docmost.SearchParams
 	attachmentListParams docmost.ListPageAttachmentsParams
 	commentListParams    docmost.ListPageCommentsParams
 	createCommentParams  docmost.CreateCommentParams
+	uploaded             docmost.Attachment
+	uploadParams         docmost.UploadAttachmentParams
+	uploadCalls          int
 	getCommentID         string
 	createCommentCalls   int
 	attachmentInfoID     string
@@ -120,6 +124,12 @@ func (f *fakeClient) CreateComment(_ context.Context, p docmost.CreateCommentPar
 		return docmost.Comment{}, f.createCommentErr
 	}
 	return f.createdComment, nil
+}
+
+func (f *fakeClient) UploadAttachment(_ context.Context, p docmost.UploadAttachmentParams) (docmost.Attachment, error) {
+	f.uploadCalls++
+	f.uploadParams = p
+	return f.uploaded, f.uploadErr
 }
 
 func ctxWith(p Principal) context.Context {

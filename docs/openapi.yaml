@@ -172,6 +172,64 @@ paths:
                 $ref: "#/components/schemas/AttachmentListEnvelope"
         "404":
           $ref: "#/components/responses/Error"
+    post:
+      summary: Upload a page attachment
+      description: |
+        Uploads a single create-only file and returns the stored attachment plus
+        ready-to-insert Markdown. The file name and media type policy is derived
+        from `file_name` when present, otherwise from the part filename.
+      parameters:
+        - $ref: "#/components/parameters/PageID"
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                file_name:
+                  type: string
+                  maxLength: 255
+                mime_type:
+                  type: string
+                as:
+                  type: string
+                  enum: [link, image]
+                  default: link
+      responses:
+        "201":
+          description: Created attachment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AttachmentUploadEnvelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "415":
+          $ref: "#/components/responses/Error"
+        "422":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+        "504":
+          $ref: "#/components/responses/Error"
   /bridge/v1/pages/{page_id}/comments:
     get:
       summary: List page comments
@@ -454,6 +512,30 @@ components:
           type: boolean
         data:
           $ref: "#/components/schemas/AttachmentList"
+    AttachmentUpload:
+      type: object
+      required: [attachment, url, path, markdown, bytes, sha256]
+      properties:
+        attachment:
+          $ref: "#/components/schemas/Attachment"
+        url:
+          type: string
+        path:
+          type: string
+        markdown:
+          type: string
+        bytes:
+          type: integer
+          format: int64
+        sha256:
+          type: string
+    AttachmentUploadEnvelope:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        data:
+          $ref: "#/components/schemas/AttachmentUpload"
     CommentAuthor:
       type: object
       required: [id, name]

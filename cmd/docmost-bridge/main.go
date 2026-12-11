@@ -88,6 +88,7 @@ func serve(args []string) error {
 		EnableSpaceCreate:  cfg.EnableSpaceCreate,
 		EnableDestructive:  cfg.EnableDestructive,
 		MaxAttachmentBytes: cfg.MaxAttachmentBytes,
+		MaxUploadBytes:     cfg.MaxUploadBytes,
 	}, logger)
 
 	info := version.Get()
@@ -102,15 +103,19 @@ func serve(args []string) error {
 	var restHandler *rest.Handler
 	if cfg.EnableREST {
 		restHandler = rest.NewHandler(svc, rest.Options{
-			MaxBodySize: cfg.MaxBodySize,
-			Version:     info,
-			Features:    features,
+			MaxBodySize:    cfg.MaxBodySize,
+			MaxUploadBytes: cfg.MaxUploadBytes,
+			Version:        info,
+			Features:       features,
 		})
 	}
 
 	var mcpHandler http.Handler
 	if cfg.EnableMCP {
-		mcpHandler = mcpserver.NewHTTPHandler(svc, info, mcpserver.Options{MaxBodySize: cfg.MaxBodySize})
+		mcpHandler = mcpserver.NewHTTPHandler(svc, info, mcpserver.Options{
+			MaxBodySize:    cfg.MaxBodySize,
+			MaxUploadBytes: cfg.MaxUploadBytes,
+		})
 	}
 
 	authenticator := middleware.NewAuthenticator(credentials)
